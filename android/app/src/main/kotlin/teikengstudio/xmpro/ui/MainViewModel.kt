@@ -39,6 +39,7 @@ import teikengstudio.xmpro.model.episodeHint
 import teikengstudio.xmpro.player.EffectBus
 import teikengstudio.xmpro.player.EffectPreset
 import teikengstudio.xmpro.player.PlaybackQueueBridge
+import teikengstudio.xmpro.player.shouldAdvanceQueue
 
 /** Result bundle of the four independent library requests. */
 private data class ListeningLoad(
@@ -108,6 +109,8 @@ data class UiState(
     val queueFrom: Int? = null,
     val queueTo: Int? = null,
     val queueIndex: Int = 0,
+    /** Stops at the end of the selected episode instead of advancing the queue. */
+    val stopAfterCurrent: Boolean = false,
     val speed: Float = 1f,
     val sleepAtMillis: Long? = null,
     val bookmarks: List<teikengstudio.xmpro.data.Bookmark> = emptyList(),
@@ -243,6 +246,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             quality = container.playbackQuality(),
             playVolume = container.playVolume(),
             speed = normalizeSpeed(container.playSpeed()),
+            stopAfterCurrent = container.stopAfterCurrent(),
             effectPreset = container.effectPreset(),
             effectStrength = container.effectStrength(),
             updateMirror = container.updateMirror(),
@@ -993,7 +997,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (now - lastAdvanceAt < 2000L) return
         lastAdvanceAt = now
         syncProgress()
-        if (current.queueIndex < current.queue.lastIndex) {
+        if (shouldAdvanceQueue(current.stopAfterCurrent, current.queueIndex, current.queue.size)) {
             playQueue(current.queue, current.queueIndex + 1)
         } else {
             _state.update { it.copy(isPlaying = false) }
@@ -1265,6 +1269,11 @@ class MainViewModel(private val context: Context, private val container: AppCont
     fun setQuality(quality: String) {
         runCatching { container.setPlaybackQuality(quality) }
         _state.update { it.copy(quality = quality) }
+    }
+
+    fun setStopAfterCurrent(enabled: Boolean) {
+        runCatching { container.setStopAfterCurrent(enabled) }
+        _state.update { it.copy(stopAfterCurrent = enabled) }
     }
 
     fun setSkipTrim(
@@ -1595,7 +1604,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     seedColor = container.seedColor(),
                     quality = container.playbackQuality(),
                     playVolume = container.playVolume(),
-            updateMirror = container.updateMirror(),
+                    stopAfterCurrent = container.stopAfterCurrent(),
+                    updateMirror = container.updateMirror(),
                     skipTrimEnabled = container.skipTrimEnabled(),
                     skipTrimMode = container.skipTrimMode(),
                     introSkipPermille = container.introSkipPermille(),
@@ -1683,11 +1693,12 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     current.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL
                 val outro = if (manual) duration * current.outroSkipPermille / 1000L else 0L
                 if (outro > 0 && duration > outro + 2000L && position >= duration - outro) {
-                    // Skip the credits by rolling to the next episode.
-                    if (current.queueIndex < current.queue.lastIndex) {
+                    // Reaching the configured tail is this episode's logical end.
+                    if (shouldAdvanceQueue(current.stopAfterCurrent, current.queueIndex, current.queue.size)) {
                         lastAdvanceAt = System.currentTimeMillis()
                         playQueue(current.queue, current.queueIndex + 1)
                     } else {
+                        syncProgress()
                         playback.toggle()
                     }
                 }

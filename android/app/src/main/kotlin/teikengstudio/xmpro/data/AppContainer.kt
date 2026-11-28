@@ -568,6 +568,18 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** Whether playback stops after the selected episode instead of advancing. */
+    fun stopAfterCurrent(): Boolean = store.state().optJSONObject("settings")
+        ?.optJSONObject("playback")?.optBoolean("stopAfterCurrent", false) ?: false
+
+    fun setStopAfterCurrent(enabled: Boolean) {
+        store.transaction { state ->
+            val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
+            val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
+            playback.put("stopAfterCurrent", enabled)
+        }
+    }
+
     /** Whether the app probes for a new release on start-up. */
     fun autoCheckUpdate(): Boolean = store.state().optJSONObject("settings")
         ?.optBoolean("autoCheckUpdate", true) ?: true

@@ -51,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -100,6 +101,7 @@ fun PlayerSheet(
     isFavorite: Boolean,
     onSleepTimer: (Int?) -> Unit,
     onSelectQueue: (Int) -> Unit,
+    onStopAfterCurrent: (Boolean) -> Unit = {},
     onQueueRange: (Int?, Int?) -> Unit = { _, _ -> },
     onOpenAlbum: (String) -> Unit = {},
     onSkipTrim: (Boolean, Int, Int, String) -> Unit = { _, _, _, _ -> },
@@ -450,9 +452,13 @@ fun PlayerSheet(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        "${state.queue.size} 集",
+                        if (state.stopAfterCurrent) "仅播当前" else "${state.queue.size} 集",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (state.stopAfterCurrent) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
             }
@@ -492,6 +498,35 @@ fun PlayerSheet(
                     )
                 }
                 TextButton(onClick = onStop) { Text("清空") }
+            }
+            Surface(
+                onClick = { onStopAfterCurrent(!state.stopAfterCurrent) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (state.stopAfterCurrent) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("仅播当前", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "当前音频播完后停止, 不自动播放下一集",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Switch(
+                        checked = state.stopAfterCurrent,
+                        onCheckedChange = onStopAfterCurrent,
+                    )
+                }
             }
             AnimatedVisibility(visible = rangeOpen) {
                 val full = state.queueAll.ifEmpty { state.queue }
