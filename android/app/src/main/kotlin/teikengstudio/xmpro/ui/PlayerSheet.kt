@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,13 +46,13 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import teikengstudio.xmpro.model.Track
+import teikengstudio.xmpro.player.PlaybackMode
 import teikengstudio.xmpro.ui.theme.ThemedContent
 
 /**
@@ -101,7 +103,7 @@ fun PlayerSheet(
     isFavorite: Boolean,
     onSleepTimer: (Int?) -> Unit,
     onSelectQueue: (Int) -> Unit,
-    onStopAfterCurrent: (Boolean) -> Unit = {},
+    onPlaybackMode: (PlaybackMode) -> Unit = {},
     onQueueRange: (Int?, Int?) -> Unit = { _, _ -> },
     onOpenAlbum: (String) -> Unit = {},
     onSkipTrim: (Boolean, Int, Int, String) -> Unit = { _, _, _, _ -> },
@@ -452,13 +454,9 @@ fun PlayerSheet(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        if (state.stopAfterCurrent) "仅播当前" else "${state.queue.size} 集",
+                        "${state.playbackMode.label} · ${state.queue.size} 集",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (state.stopAfterCurrent) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
@@ -499,34 +497,35 @@ fun PlayerSheet(
                 }
                 TextButton(onClick = onStop) { Text("清空") }
             }
-            Surface(
-                onClick = { onStopAfterCurrent(!state.stopAfterCurrent) },
-                shape = RoundedCornerShape(14.dp),
-                color = if (state.stopAfterCurrent) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
+                Text(
+                    "播放模式",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 6.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("仅播当前", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "当前音频播完后停止, 不自动播放下一集",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
+                    PlaybackMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = state.playbackMode == mode,
+                            onClick = { onPlaybackMode(mode) },
+                            label = { Text(mode.label) },
                         )
+                        Spacer(Modifier.width(8.dp))
                     }
-                    Switch(
-                        checked = state.stopAfterCurrent,
-                        onCheckedChange = onStopAfterCurrent,
-                    )
                 }
+                Text(
+                    state.playbackMode.description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
             }
             AnimatedVisibility(visible = rangeOpen) {
                 val full = state.queueAll.ifEmpty { state.queue }

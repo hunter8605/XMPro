@@ -1,28 +1,58 @@
 package teikengstudio.xmpro.player
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertNull
 
 class PlaybackModeTest {
 
     @Test
-    fun `continuous mode advances when another item exists`() {
-        assertTrue(shouldAdvanceQueue(stopAfterCurrent = false, currentIndex = 1, queueSize = 3))
+    fun `sequential stops at the end`() {
+        assertEquals(2, nextPlaybackIndex(PlaybackMode.Sequential, 1, 3, automatic = true))
+        assertNull(nextPlaybackIndex(PlaybackMode.Sequential, 2, 3, automatic = true))
     }
 
     @Test
-    fun `only current mode never advances`() {
-        assertFalse(shouldAdvanceQueue(stopAfterCurrent = true, currentIndex = 1, queueSize = 3))
+    fun `reverse walks toward the start`() {
+        assertEquals(1, nextPlaybackIndex(PlaybackMode.Reverse, 2, 3, automatic = true))
+        assertNull(nextPlaybackIndex(PlaybackMode.Reverse, 0, 3, automatic = true))
+        assertEquals(2, previousPlaybackIndex(PlaybackMode.Reverse, 1, 3))
     }
 
     @Test
-    fun `last item stops in continuous mode`() {
-        assertFalse(shouldAdvanceQueue(stopAfterCurrent = false, currentIndex = 2, queueSize = 3))
+    fun `current only blocks automatic but keeps manual next`() {
+        assertNull(nextPlaybackIndex(PlaybackMode.CurrentOnly, 1, 3, automatic = true))
+        assertEquals(2, nextPlaybackIndex(PlaybackMode.CurrentOnly, 1, 3, automatic = false))
     }
 
     @Test
-    fun `empty queue cannot advance`() {
-        assertFalse(shouldAdvanceQueue(stopAfterCurrent = false, currentIndex = 0, queueSize = 0))
+    fun `repeat one only repeats automatically`() {
+        assertEquals(1, nextPlaybackIndex(PlaybackMode.RepeatOne, 1, 3, automatic = true))
+        assertEquals(2, nextPlaybackIndex(PlaybackMode.RepeatOne, 1, 3, automatic = false))
+    }
+
+    @Test
+    fun `repeat all wraps both directions`() {
+        assertEquals(0, nextPlaybackIndex(PlaybackMode.RepeatAll, 2, 3, automatic = true))
+        assertEquals(2, previousPlaybackIndex(PlaybackMode.RepeatAll, 0, 3))
+    }
+
+    @Test
+    fun `shuffle never immediately repeats when list has alternatives`() {
+        val next = nextPlaybackIndex(PlaybackMode.Shuffle, 1, 4, automatic = true, randomDraw = 0)
+        assertEquals(2, next)
+        assertFalse(next == 1)
+    }
+
+    @Test
+    fun `single item shuffle stays on the only item`() {
+        assertEquals(0, nextPlaybackIndex(PlaybackMode.Shuffle, 0, 1, automatic = true, randomDraw = 9))
+    }
+
+    @Test
+    fun `empty queue cannot navigate`() {
+        assertNull(nextPlaybackIndex(PlaybackMode.Sequential, 0, 0, automatic = true))
+        assertNull(previousPlaybackIndex(PlaybackMode.Sequential, 0, 0))
     }
 }

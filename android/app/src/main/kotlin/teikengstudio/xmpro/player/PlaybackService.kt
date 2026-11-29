@@ -38,8 +38,8 @@ class PlaybackService : MediaSessionService() {
         /**
          * Adds episode skipping to the notification layout.
          *
-         * The player holds one item at a time, so its own next/previous are not
-         * available and the default layout would only offer play/pause.
+         * The player only holds a sliding current/next window, while the app
+         * owns the complete queue and its playback mode.
          */
         override fun onConnect(
             session: MediaSession,
@@ -99,8 +99,8 @@ class PlaybackService : MediaSessionService() {
 
         /**
          * Routes track skipping from Bluetooth, headsets and Android Auto to the
-         * queue owner. Forwarding these to the player would do nothing, since the
-         * player never holds more than one item.
+         * queue owner. The app must choose the target from the selected mode;
+         * Media3 only knows the prepared sliding window.
          */
         override fun onPlayerCommandRequest(
             session: MediaSession,
@@ -111,14 +111,17 @@ class PlaybackService : MediaSessionService() {
             Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
             -> {
                 PlaybackQueueBridge.request(PlaybackQueueBridge.Command.Next)
-                SessionResult.RESULT_SUCCESS
+                // The queue owner decides the target from the selected mode and
+                // then asks the controller to use its prepared successor. Do not
+                // also let Media3 advance independently.
+                SessionResult.RESULT_ERROR_NOT_SUPPORTED
             }
 
             Player.COMMAND_SEEK_TO_PREVIOUS,
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
             -> {
                 PlaybackQueueBridge.request(PlaybackQueueBridge.Command.Previous)
-                SessionResult.RESULT_SUCCESS
+                SessionResult.RESULT_ERROR_NOT_SUPPORTED
             }
 
             else -> super.onPlayerCommandRequest(session, controller, playerCommand)

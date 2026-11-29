@@ -23,6 +23,13 @@ data class PlaybackUi(
     val active: Boolean get() = title != null
 }
 
+/** A queued Media3 item became current without a second network resolution. */
+data class PlaybackTransition(
+    val fromMediaId: String,
+    val fromPositionMs: Long,
+    val toMediaId: String,
+)
+
 /**
  * Thin client of [PlaybackService]. The service owns the player, so navigation,
  * backgrounding and process-level recreation never interrupt audio.
@@ -44,9 +51,15 @@ class PlaybackController(private val context: Context) {
     private val _ended = MutableSharedFlow<String?>(extraBufferCapacity = 4)
     val ended: SharedFlow<String?> = _ended.asSharedFlow()
 
+    private val _transitions = MutableSharedFlow<PlaybackTransition>(extraBufferCapacity = 4)
+    val transitions: SharedFlow<PlaybackTransition> = _transitions.asSharedFlow()
+
     private var controller: MediaController? = null
     private var playbackStarted: (() -> Unit)? = null
     private var pending: ((MediaController) -> Unit)? = null
+    private var observedMediaId: String? = null
+    private var observedPositionMs: Long = 0
+    private var observedDurationMs: Long = 0
 
     private val listener = object : Player.Listener {
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -66,12 +79,39 @@ class PlaybackController(private val context: Context) {
             }
         }
 
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            val from = observedMediaId
+            val to = mediaItem?.mediaId?.takeIf { it.isNotBlank() }
+            if (from != null && to != null && from != to) {
+                val position = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    maxOf(observedPositionMs, observedDurationMs)
+                } else {
+                    observedPositionMs
+                }
+                _transitions.tryEmit(
+                    PlaybackTransition(
+                        fromMediaId = from,
+                        fromPositionMs = position.coerceAtLeast(0),
+                        toMediaId = to,
+                    ),
+                )
+            }
+            observedMediaId = to
+            observedPositionMs = 0
+            observedDurationMs = mediaItem?.mediaMetadata?.durationMs?.coerceAtLeast(0) ?: 0
+        }
+
         override fun onEvents(player: Player, events: Player.Events) {
             val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0
+            val mediaId = player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+            observedMediaId = mediaId ?: observedMediaId
+            observedPositionMs = player.currentPosition.coerceAtLeast(0)
+            observedDurationMs = duration
             _state.update {
                 it.copy(
+                    title = player.currentMediaItem?.mediaMetadata?.title?.toString() ?: it.title,
                     playing = player.isPlaying,
-                    positionMs = player.currentPosition.coerceAtLeast(0),
+                    positionMs = observedPositionMs,
                     durationMs = duration,
                 )
             }
@@ -118,6 +158,9 @@ class PlaybackController(private val context: Context) {
         playbackStarted = onStarted
         withController { media ->
             _error.value = null
+            observedMediaId = mediaId.ifBlank { title }
+            observedPositionMs = startPositionMs.coerceAtLeast(0)
+            observedDurationMs = durationMs.coerceAtLeast(0)
             media.setMediaItem(
                 mediaItemFor(
                     url = url,
@@ -144,6 +187,72 @@ class PlaybackController(private val context: Context) {
         }
     }
 
+    /**
+     * Keeps one resolved successor behind the current item. Media3 prepares the
+     * concatenated source while the current episode is still playing.
+     */
+    fun preloadNext(
+        currentMediaId: String,
+        url: String,
+        title: String,
+        artist: String = "",
+        artworkUrl: String? = null,
+        mediaId: String,
+        durationMs: Long = 0,
+    ) = withController { media ->
+        if (media.currentMediaItem?.mediaId != currentMediaId) return@withController
+        var currentIndex = media.currentMediaItemIndex
+        if (currentIndex < 0) return@withController
+        // Retain at most one previous item, the current item and one successor.
+        if (currentIndex > 1) {
+            media.removeMediaItems(0, currentIndex - 1)
+            currentIndex = 1
+        }
+        if (currentIndex + 1 < media.mediaItemCount) {
+            media.removeMediaItems(currentIndex + 1, media.mediaItemCount)
+        }
+        media.addMediaItem(
+            currentIndex + 1,
+            mediaItemFor(
+                url = url,
+                mediaId = mediaId,
+                title = title,
+                artist = artist,
+                artworkUrl = artworkUrl,
+                durationMs = durationMs,
+            ),
+        )
+    }
+
+    /** Moves to the already prepared successor, if it still matches the queue. */
+    fun advanceToPreloaded(expectedMediaId: String): Boolean {
+        val media = controller ?: return false
+        val nextIndex = media.currentMediaItemIndex + 1
+        if (nextIndex !in 0 until media.mediaItemCount) return false
+        if (media.getMediaItemAt(nextIndex).mediaId != expectedMediaId) return false
+        media.seekToDefaultPosition(nextIndex)
+        media.play()
+        return true
+    }
+
+    /** Removes a successor when the mode or active queue changes. */
+    fun clearPreloadedNext(currentMediaId: String?) = withController { media ->
+        if (currentMediaId != null && media.currentMediaItem?.mediaId != currentMediaId) return@withController
+        val currentIndex = media.currentMediaItemIndex
+        if (currentIndex >= 0 && currentIndex + 1 < media.mediaItemCount) {
+            media.removeMediaItems(currentIndex + 1, media.mediaItemCount)
+        }
+    }
+
+    /** Replays the current item without resolving its signed URL again. */
+    fun repeatCurrent(startPositionMs: Long = 0) = withController { media ->
+        val index = media.currentMediaItemIndex
+        if (index >= 0) {
+            media.seekTo(index, startPositionMs.coerceAtLeast(0))
+            media.play()
+        }
+    }
+
     fun toggle() = withController { if (it.isPlaying) it.pause() else it.play() }
 
     fun currentPosition(): Long = controller?.currentPosition ?: _state.value.positionMs
@@ -163,6 +272,9 @@ class PlaybackController(private val context: Context) {
     fun stop() = withController {
         it.stop()
         it.clearMediaItems()
+        observedMediaId = null
+        observedPositionMs = 0
+        observedDurationMs = 0
         _state.update { PlaybackUi() }
     }
 

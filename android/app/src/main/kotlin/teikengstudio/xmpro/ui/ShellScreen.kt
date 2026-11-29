@@ -388,7 +388,7 @@ fun ShellScreen(
                     onSelectQueue = { index ->
                         viewModel.playQueue(state.queue, index)
                     },
-                    onStopAfterCurrent = viewModel::setStopAfterCurrent,
+                    onPlaybackMode = viewModel::setPlaybackMode,
                     onQueueRange = viewModel::setQueueRange,
                     onOpenAlbum = { albumId ->
                         playerOpen = false

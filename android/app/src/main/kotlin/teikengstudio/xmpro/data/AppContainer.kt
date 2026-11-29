@@ -10,6 +10,7 @@ import teikengstudio.xmpro.model.Credentials
 import teikengstudio.xmpro.model.Quota
 import teikengstudio.xmpro.model.Track
 import teikengstudio.xmpro.model.XmlyException
+import teikengstudio.xmpro.player.PlaybackMode
 import java.io.File
 
 /**
@@ -568,15 +569,24 @@ class AppContainer(context: Context) {
         }
     }
 
-    /** Whether playback stops after the selected episode instead of advancing. */
-    fun stopAfterCurrent(): Boolean = store.state().optJSONObject("settings")
-        ?.optJSONObject("playback")?.optBoolean("stopAfterCurrent", false) ?: false
+    /** Queue order. The old stop flag migrates to CurrentOnly on first read. */
+    fun playbackMode(): PlaybackMode {
+        val playback = store.state().optJSONObject("settings")?.optJSONObject("playback")
+        val stored = playback?.optString("mode")?.takeIf { it.isNotBlank() }
+        if (stored != null) return PlaybackMode.fromId(stored)
+        return if (playback?.optBoolean("stopAfterCurrent", false) == true) {
+            PlaybackMode.CurrentOnly
+        } else {
+            PlaybackMode.Sequential
+        }
+    }
 
-    fun setStopAfterCurrent(enabled: Boolean) {
+    fun setPlaybackMode(mode: PlaybackMode) {
         store.transaction { state ->
             val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
             val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
-            playback.put("stopAfterCurrent", enabled)
+            playback.put("mode", mode.id)
+            playback.remove("stopAfterCurrent")
         }
     }
 

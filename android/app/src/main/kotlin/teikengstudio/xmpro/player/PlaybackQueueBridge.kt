@@ -10,11 +10,10 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Connects the media session with the app's play queue.
  *
- * The service owns a player with a single media item because every episode has
- * to be resolved (and, for paid tracks, debited) through the client before it
- * can play. That leaves the notification and Bluetooth without a queue to walk,
- * so their next/previous buttons are routed back to the view model through this
- * in-process bridge instead of touching the player directly.
+ * The service only keeps a resolved current/next window because every episode
+ * must pass through the account-bound client before it can play. The complete
+ * queue and playback mode stay in the view model, so notification and Bluetooth
+ * requests come back through this process bridge.
  */
 object PlaybackQueueBridge {
 

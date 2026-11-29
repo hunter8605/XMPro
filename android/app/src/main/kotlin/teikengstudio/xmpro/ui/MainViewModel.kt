@@ -38,8 +38,12 @@ import teikengstudio.xmpro.model.XmlyException
 import teikengstudio.xmpro.model.episodeHint
 import teikengstudio.xmpro.player.EffectBus
 import teikengstudio.xmpro.player.EffectPreset
+import teikengstudio.xmpro.player.PlaybackMode
 import teikengstudio.xmpro.player.PlaybackQueueBridge
-import teikengstudio.xmpro.player.shouldAdvanceQueue
+import teikengstudio.xmpro.player.PlaybackTransition
+import teikengstudio.xmpro.player.nextPlaybackIndex
+import teikengstudio.xmpro.player.previousPlaybackIndex
+import kotlin.random.Random
 
 /** Result bundle of the four independent library requests. */
 private data class ListeningLoad(
@@ -109,8 +113,8 @@ data class UiState(
     val queueFrom: Int? = null,
     val queueTo: Int? = null,
     val queueIndex: Int = 0,
-    /** Stops at the end of the selected episode instead of advancing the queue. */
-    val stopAfterCurrent: Boolean = false,
+    /** Persistent queue order, including repeat and current-only modes. */
+    val playbackMode: PlaybackMode = PlaybackMode.Sequential,
     val speed: Float = 1f,
     val sleepAtMillis: Long? = null,
     val bookmarks: List<teikengstudio.xmpro.data.Bookmark> = emptyList(),
@@ -211,6 +215,16 @@ fun normalizeSpeed(raw: Float): Float {
     return snapped.coerceIn(MIN_SPEED, MAX_SPEED)
 }
 
+private data class PreparedEpisode(
+    val queueIndex: Int,
+    val track: Track,
+    val url: String,
+    val quality: String,
+    val accountIdentity: String?,
+    val durationMs: Long,
+    val startPositionMs: Long = 0,
+)
+
 class MainViewModel(private val context: Context, private val container: AppContainer) : ViewModel() {
     private var ticker: Job? = null
     private val playback = container.playback
@@ -221,6 +235,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
      * start over the track the user picked afterwards.
      */
     private var playRequest = 0
+    private var preloadRequest = 0
+    private var preloadJob: Job? = null
+    private var preloadedNext: PreparedEpisode? = null
 
     private var sessionTrack: Track? = null
     private var sessionStartedAt = 0L
@@ -246,7 +263,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             quality = container.playbackQuality(),
             playVolume = container.playVolume(),
             speed = normalizeSpeed(container.playSpeed()),
-            stopAfterCurrent = container.stopAfterCurrent(),
+            playbackMode = container.playbackMode(),
             effectPreset = container.effectPreset(),
             effectStrength = container.effectStrength(),
             updateMirror = container.updateMirror(),
@@ -321,6 +338,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
         // A track that runs to its end stops the player; roll on to the queue's
         // next episode instead of stopping silently.
         viewModelScope.launch { playback.ended.collect { mediaId -> onTrackEnded(mediaId) } }
+        // A preloaded Media3 item can become current without another play request.
+        viewModelScope.launch { playback.transitions.collect { transition -> onPlaybackTransition(transition) } }
         viewModelScope.launch {
             container.downloads.tasks.collect { tasks ->
                 _state.update {
@@ -802,6 +821,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             it.copy(queueAll = tracks, queue = window, queueIndex = windowIndex)
         }
         publishQueue()
+        schedulePreloadNext()
     }
 
     /** Plays [track] inside [queue] so next/previous walk the same list. */
@@ -810,6 +830,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         lastPlayStartedAt = System.currentTimeMillis()
         // Report the outgoing track before the player swaps media.
         if (sessionTrack != null && sessionTrack?.id != track.id) syncProgress()
+        invalidatePreload()
         _state.update {
             it.copy(
                 message = null,
@@ -824,56 +845,49 @@ class MainViewModel(private val context: Context, private val container: AppCont
         viewModelScope.launch {
             try {
                 val quality = _state.value.quality
-                // A downloaded episode plays from disk: no resolution round trip,
-                // no signed URL to expire, and it works with no network at all.
-                val local = container.downloads.localFile(track.id)
-                var url = local?.toURI()?.toString().orEmpty()
-                var played = track
-                var label = if (local != null) "本地文件" else ""
-                if (local == null) {
-                    val resolved = withContext(Dispatchers.IO) {
-                        container.client(container.activeAccount).resolve(track.number, quality)
-                    }
-                    url = resolved.url
-                    played = resolved.track
-                    label = resolved.actualQuality
+                val account = container.activeAccount
+                val prepared = withContext(Dispatchers.IO) {
+                    resolveEpisode(track, index, quality, account)
                 }
                 // A newer tap already won; drop this result instead of overriding it.
                 if (request != playRequest) return@launch
                 val startAt = if (resumePositionMs > 0) {
                     resumePositionMs
                 } else {
-                    introSeekMs(played.duration)
+                    introSeekMs(prepared.track.duration)
                 }
+                val ready = prepared.copy(startPositionMs = startAt)
                 playback.setVolume(_state.value.playVolume)
                 playback.setSpeed(_state.value.speed)
-                // The resolve payload does not always carry the length, but the
-                // catalogue entry does; the notification needs it to show a total.
-                val durationSeconds = played.duration.takeIf { it > 0 }
-                    ?: queue.getOrNull(index)?.duration
-                    ?: 0.0
                 playback.start(
-                    url = url,
-                    title = played.title,
+                    url = ready.url,
+                    title = ready.track.title,
                     artist = listOfNotNull(
-                        played.album.takeIf { it.isNotEmpty() },
-                        played.artist.takeIf { it.isNotEmpty() },
+                        ready.track.album.takeIf { it.isNotEmpty() },
+                        ready.track.artist.takeIf { it.isNotEmpty() },
                     ).joinToString(" · "),
-                    artworkUrl = played.coverUrl,
-                    mediaId = played.id,
-                    durationMs = (durationSeconds * 1000).toLong(),
-                    startPositionMs = startAt,
+                    artworkUrl = ready.track.coverUrl,
+                    mediaId = ready.track.id,
+                    durationMs = ready.durationMs,
+                    startPositionMs = ready.startPositionMs,
                 ) {
                     if (request != playRequest) return@start
-                    sessionTrack = played
+                    sessionTrack = ready.track
                     sessionStartedAt = System.currentTimeMillis()
-                    sessionIdentity = container.activeAccount
-                    _state.update { it.copy(playing = played, playingQuality = label) }
+                    sessionIdentity = ready.accountIdentity
+                    _state.update {
+                        it.copy(
+                            playing = ready.track,
+                            playingQuality = ready.quality,
+                            durationMs = ready.durationMs,
+                        )
+                    }
                     publishQueue()
                     // Record the switch immediately: leaving the app straight
                     // after picking another episode must still move the cloud
                     // history, and the exit write may not survive the process.
                     syncProgress()
+                    schedulePreloadNext()
                 }
             } catch (error: Exception) {
                 if (request == playRequest) {
@@ -881,6 +895,42 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 }
             }
         }
+    }
+
+    /** Resolves one playable source without mutating UI or player state. */
+    private fun resolveEpisode(
+        track: Track,
+        index: Int,
+        quality: String,
+        account: String?,
+    ): PreparedEpisode {
+        // A downloaded episode plays from disk: no resolution round trip, no
+        // signed URL to expire, and it works with no network at all.
+        val local = container.downloads.localFile(track.id)
+        val played: Track
+        val url: String
+        val label: String
+        if (local != null) {
+            played = track
+            url = local.toURI().toString()
+            label = "本地文件"
+        } else {
+            val resolved = container.client(account).resolve(track.number, quality)
+            played = resolved.track
+            url = resolved.url
+            label = resolved.actualQuality
+        }
+        // The resolve payload does not always carry the length, but the
+        // catalogue entry does; the notification needs it to show a total.
+        val durationSeconds = played.duration.takeIf { it > 0 } ?: track.duration
+        return PreparedEpisode(
+            queueIndex = index,
+            track = played,
+            url = url,
+            quality = label,
+            accountIdentity = account,
+            durationMs = (durationSeconds * 1000).toLong(),
+        )
     }
 
     /** Plays the currently opened album from [track]'s position. */
@@ -898,6 +948,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (start == null || end == null) {
             val index = full.indexOfFirst { it.id == current.playing?.id }.coerceAtLeast(0)
             _state.update { it.copy(queueAll = full, queue = full, queueIndex = index, queueFrom = null, queueTo = null) }
+            publishQueue()
+            schedulePreloadNext()
             return
         }
         val window = full.filter { track ->
@@ -909,6 +961,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
         _state.update {
             it.copy(queueAll = full, queue = window, queueIndex = index, queueFrom = start, queueTo = end)
         }
+        publishQueue()
+        schedulePreloadNext()
     }
 
     fun playAlbum(track: Track) {
@@ -936,12 +990,18 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     fun next() {
         val current = _state.value
-        val index = current.queueIndex + 1
-        if (index >= current.queue.size) {
-            _state.update { it.copy(message = "已是最后一集") }
+        val index = preloadedNext?.queueIndex ?: nextPlaybackIndex(
+            mode = current.playbackMode,
+            currentIndex = current.queueIndex,
+            queueSize = current.queue.size,
+            automatic = false,
+            randomDraw = Random.nextInt(),
+        )
+        if (index == null) {
+            _state.update { it.copy(message = "没有下一集") }
             return
         }
-        playQueue(current.queue, index)
+        advanceToIndex(index)
     }
 
     fun previous() {
@@ -950,8 +1010,13 @@ class MainViewModel(private val context: Context, private val container: AppCont
             playback.seekTo(0)
             return
         }
-        val index = current.queueIndex - 1
-        if (index < 0) {
+        val index = previousPlaybackIndex(
+            mode = current.playbackMode,
+            currentIndex = current.queueIndex,
+            queueSize = current.queue.size,
+            randomDraw = Random.nextInt(),
+        )
+        if (index == null) {
             playback.seekTo(0)
             return
         }
@@ -972,6 +1037,129 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 size = current.queue.size,
             ),
         )
+    }
+
+    /** Cancels stale resolution and removes the queued Media3 successor. */
+    private fun invalidatePreload(clearPlayer: Boolean = true) {
+        preloadRequest++
+        preloadJob?.cancel()
+        preloadJob = null
+        preloadedNext = null
+        if (clearPlayer) playback.clearPreloadedNext(_state.value.playing?.id)
+    }
+
+    /** Drops an outdated successor, then starts a replacement when near the end. */
+    private fun schedulePreloadNext() {
+        invalidatePreload()
+        ensurePreloadNext()
+    }
+
+    /** Resolves and queues exactly one successor for gapless list playback. */
+    private fun ensurePreloadNext() {
+        if (preloadedNext != null || preloadJob?.isActive == true) return
+        val current = _state.value
+        val playing = current.playing ?: return
+        val remaining = current.durationMs - playback.currentPosition()
+        // Signed media URLs can expire during a long audiobook. Resolve near the
+        // tail instead of at the beginning; unknown and short durations start now.
+        if (current.durationMs > 0 && remaining > NEXT_PRELOAD_LEAD_MS) return
+        val mode = current.playbackMode
+        val targetIndex = nextPlaybackIndex(
+            mode = mode,
+            currentIndex = current.queueIndex,
+            queueSize = current.queue.size,
+            automatic = true,
+            randomDraw = Random.nextInt(),
+        ) ?: return
+        // Repeating the current source needs no second URL or MediaItem.
+        if (targetIndex == current.queueIndex) return
+        val target = current.queue.getOrNull(targetIndex) ?: return
+        val request = preloadRequest
+        val currentId = playing.id
+        val quality = current.quality
+        val account = container.activeAccount
+        preloadJob = viewModelScope.launch {
+            val prepared = runCatching {
+                withContext(Dispatchers.IO) {
+                    resolveEpisode(target, targetIndex, quality, account)
+                }
+            }.getOrNull() ?: return@launch
+            val latest = _state.value
+            if (request != preloadRequest || latest.playing?.id != currentId) return@launch
+            if (latest.queueIndex != current.queueIndex || latest.playbackMode != mode) return@launch
+            if (latest.queue.getOrNull(targetIndex)?.id != target.id) return@launch
+            val ready = prepared.copy(startPositionMs = introSeekMs(prepared.track.duration))
+            preloadedNext = ready
+            playback.preloadNext(
+                currentMediaId = currentId,
+                url = ready.url,
+                title = ready.track.title,
+                artist = listOfNotNull(
+                    ready.track.album.takeIf { it.isNotEmpty() },
+                    ready.track.artist.takeIf { it.isNotEmpty() },
+                ).joinToString(" · "),
+                artworkUrl = ready.track.coverUrl,
+                mediaId = ready.track.id,
+                durationMs = ready.durationMs,
+            )
+        }
+    }
+
+    /** Uses the prepared MediaItem when available, with normal resolution as fallback. */
+    private fun advanceToIndex(index: Int) {
+        val current = _state.value
+        if (index == current.queueIndex) {
+            repeatCurrentSession()
+            return
+        }
+        val prepared = preloadedNext
+        lastAdvanceAt = System.currentTimeMillis()
+        if (prepared?.queueIndex == index && playback.advanceToPreloaded(prepared.track.id)) return
+        playQueue(current.queue, index)
+    }
+
+    private fun repeatCurrentSession() {
+        val current = _state.value
+        val track = current.playing ?: return
+        syncProgress()
+        val startAt = introSeekMs(track.duration)
+        playback.repeatCurrent(startAt)
+        sessionStartedAt = System.currentTimeMillis()
+        lastPlayStartedAt = sessionStartedAt
+        lastAdvanceAt = sessionStartedAt
+        _position.value = startAt
+        _state.update { it.copy(isPlaying = true) }
+    }
+
+    /** Commits the app-owned queue state after Media3 switches to a prepared item. */
+    private fun onPlaybackTransition(transition: PlaybackTransition) {
+        val current = _state.value
+        val prepared = preloadedNext ?: return
+        if (current.playing?.id != transition.fromMediaId) return
+        if (prepared.track.id != transition.toMediaId) return
+        if (current.queue.getOrNull(prepared.queueIndex)?.id != prepared.track.id) return
+        syncProgress(transition.fromPositionMs)
+        preloadRequest++
+        preloadJob = null
+        preloadedNext = null
+        if (prepared.startPositionMs > 0) playback.seekTo(prepared.startPositionMs)
+        sessionTrack = prepared.track
+        sessionStartedAt = System.currentTimeMillis()
+        sessionIdentity = prepared.accountIdentity
+        lastPlayStartedAt = sessionStartedAt
+        _position.value = prepared.startPositionMs
+        _state.update {
+            it.copy(
+                playing = prepared.track,
+                playingQuality = prepared.quality,
+                queueIndex = prepared.queueIndex,
+                durationMs = prepared.durationMs,
+                message = null,
+            )
+        }
+        publishQueue()
+        syncProgress(prepared.startPositionMs)
+        schedulePreloadNext()
     }
 
     private var lastAdvanceAt = 0L
@@ -996,11 +1184,21 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (now - lastPlayStartedAt < 1500L) return
         if (now - lastAdvanceAt < 2000L) return
         lastAdvanceAt = now
-        syncProgress()
-        if (shouldAdvanceQueue(current.stopAfterCurrent, current.queueIndex, current.queue.size)) {
-            playQueue(current.queue, current.queueIndex + 1)
-        } else {
-            _state.update { it.copy(isPlaying = false) }
+        val target = nextPlaybackIndex(
+            mode = current.playbackMode,
+            currentIndex = current.queueIndex,
+            queueSize = current.queue.size,
+            automatic = true,
+            randomDraw = Random.nextInt(),
+        )
+        when {
+            target == null -> {
+                syncProgress()
+                invalidatePreload(clearPlayer = false)
+                _state.update { it.copy(isPlaying = false) }
+            }
+            target == current.queueIndex -> repeatCurrentSession()
+            else -> playQueue(current.queue, target)
         }
     }
 
@@ -1254,6 +1452,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         publishQueue()
         // Cancel any in-flight resolve so stopping cannot be undone by a late reply.
         playRequest++
+        invalidatePreload(clearPlayer = false)
         syncProgress()
         sessionTrack = null
         sessionStartedAt = 0
@@ -1269,11 +1468,13 @@ class MainViewModel(private val context: Context, private val container: AppCont
     fun setQuality(quality: String) {
         runCatching { container.setPlaybackQuality(quality) }
         _state.update { it.copy(quality = quality) }
+        if (_state.value.playing != null) schedulePreloadNext()
     }
 
-    fun setStopAfterCurrent(enabled: Boolean) {
-        runCatching { container.setStopAfterCurrent(enabled) }
-        _state.update { it.copy(stopAfterCurrent = enabled) }
+    fun setPlaybackMode(mode: PlaybackMode) {
+        runCatching { container.setPlaybackMode(mode) }
+        _state.update { it.copy(playbackMode = mode) }
+        if (_state.value.playing != null) schedulePreloadNext()
     }
 
     fun setSkipTrim(
@@ -1604,7 +1805,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     seedColor = container.seedColor(),
                     quality = container.playbackQuality(),
                     playVolume = container.playVolume(),
-                    stopAfterCurrent = container.stopAfterCurrent(),
+                    playbackMode = container.playbackMode(),
                     updateMirror = container.updateMirror(),
                     skipTrimEnabled = container.skipTrimEnabled(),
                     skipTrimMode = container.skipTrimMode(),
@@ -1636,12 +1837,13 @@ class MainViewModel(private val context: Context, private val container: AppCont
         _state.update { it.copy(albumPositions = grouped) }
     }
 
-    private fun syncProgress() {
+    private fun syncProgress(positionOverrideMs: Long? = null) {
         val track = sessionTrack ?: return
         val started = sessionStartedAt
         if (started <= 0) return
-        val position = playback.currentPosition() / 1000.0
+        val position = (positionOverrideMs ?: playback.currentPosition()).coerceAtLeast(0) / 1000.0
         val endedAt = System.currentTimeMillis()
+        val identity = sessionIdentity ?: container.activeAccount
         // Written before the network call so a failed sync still keeps the place
         // reachable from this device.
         runCatching { container.rememberPosition(track, position) }
@@ -1649,7 +1851,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    XmlyHistory(container.client(sessionIdentity ?: container.activeAccount))
+                    XmlyHistory(container.client(identity))
                         .sync(track, position, started.coerceAtLeast(1), endedAt)
                 }
             }.onFailure { error ->
@@ -1689,17 +1891,27 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 if (position != _position.value) _position.value = position
                 val current = _state.value
                 val duration = current.durationMs
+                ensurePreloadNext()
                 val manual = current.skipTrimEnabled &&
                     current.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL
                 val outro = if (manual) duration * current.outroSkipPermille / 1000L else 0L
                 if (outro > 0 && duration > outro + 2000L && position >= duration - outro) {
                     // Reaching the configured tail is this episode's logical end.
-                    if (shouldAdvanceQueue(current.stopAfterCurrent, current.queueIndex, current.queue.size)) {
-                        lastAdvanceAt = System.currentTimeMillis()
-                        playQueue(current.queue, current.queueIndex + 1)
-                    } else {
-                        syncProgress()
-                        playback.toggle()
+                    val target = nextPlaybackIndex(
+                        mode = current.playbackMode,
+                        currentIndex = current.queueIndex,
+                        queueSize = current.queue.size,
+                        automatic = true,
+                        randomDraw = Random.nextInt(),
+                    )
+                    when {
+                        target == null -> {
+                            syncProgress()
+                            invalidatePreload()
+                            playback.toggle()
+                        }
+                        target == current.queueIndex -> repeatCurrentSession()
+                        else -> advanceToIndex(target)
                     }
                 }
                 sinceSync += 500
@@ -2187,10 +2399,14 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
         /** Pages fetched per round when growing the queue. */
         private const val QUEUE_PAGE_FETCH = 3
+
+        /** Resolve and attach the next item during the final two audio minutes. */
+        private const val NEXT_PRELOAD_LEAD_MS = 120_000L
     }
 
     override fun onCleared() {
         ticker?.cancel()
+        preloadJob?.cancel()
         sleepJob?.cancel()
         login.clear()
         super.onCleared()
