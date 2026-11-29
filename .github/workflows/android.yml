@@ -107,6 +107,9 @@ jobs:
           [[ "$package" == *"versionName='$APP_VERSION'"* ]] || { echo '::error::Unexpected APK version'; exit 1; }
           mkdir -p release
           cp "$apk" "release/XMPro-$APP_VERSION-android-arm64-v8a.apk"
+          cp android/app/build/outputs/mapping/release/mapping.txt release/mapping.txt
+          cp "$RUNNER_TEMP/apk-cert.txt" release/signature.txt
+          "$tools/aapt" dump badging "$apk" > release/badging.txt
           (cd release && sha256sum ./*.apk > SHA256SUMS)
       - name: Upload verified release APK
         uses: actions/upload-artifact@v6
