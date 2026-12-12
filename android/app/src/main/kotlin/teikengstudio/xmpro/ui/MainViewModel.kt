@@ -1606,7 +1606,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     _state.update {
                         it.copy(
                             playing = ready.track,
-                            playingQuality = ready.quality,
+                            playingQuality = ready.quality, playingTitle = ready.track.title,
                             durationMs = ready.durationMs,
                             preparing = false, restoredSession = false,
                         )
@@ -1940,7 +1940,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         _state.update {
             it.copy(
                 playing = prepared.track,
-                playingQuality = prepared.quality, playRequestedAt = 0L,
+                playingQuality = prepared.quality, playingTitle = prepared.track.title, playRequestedAt = 0L,
                 queueIndex = prepared.queueIndex,
                 durationMs = prepared.durationMs,
                 message = null,

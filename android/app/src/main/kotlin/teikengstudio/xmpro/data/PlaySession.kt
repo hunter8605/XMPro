@@ -71,7 +71,7 @@ class PlaySession(
                 episode = value.optInt("episode", -1).takeIf { it >= 0 },
                 isPaid = value.optBooleanOrNull("is_paid"),
                 isAuthorized = value.optBooleanOrNull("is_authorized"),
-                coverUrl = value.optString("cover_url").takeIf { it.isNotEmpty() },
+                coverUrl = if (value.isNull("cover_url")) null else value.optString("cover_url").takeIf { it.isNotBlank() },
             )
         }
 

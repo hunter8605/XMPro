@@ -17,6 +17,7 @@ class IntegratedPlaybackTest {
         val session = PlaySession(track, listOf(track), 0, 3025L, "本地文件")
         val saved = requireNotNull(PlaySession.fromJson(session.toJson()))
         assertTrue(saved.track.isLocal)
+        assertNull(saved.track.coverUrl)
         assertEquals("", saved.track.albumKey)
         assertEquals(id, saved.track.number)
         assertEquals(id, saved.queue.single().id)

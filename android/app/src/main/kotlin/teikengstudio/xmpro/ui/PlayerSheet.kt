@@ -10,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -171,7 +170,11 @@ fun PlayerSheet(
     val savedState = state.downloads.firstOrNull { it.id == track?.id }
     val effectPreset = teikengstudio.xmpro.player.EffectPreset.of(state.effectPreset)
     val effectActive = effectPreset != teikengstudio.xmpro.player.EffectPreset.Off
-    val qualityLabel = formatQuality(state.playingQuality).ifEmpty { state.playingQuality }
+    val qualityLabel = when {
+        state.playingQuality == "本地文件" -> "本地"
+        state.audioInfo.isNotEmpty() -> state.audioInfo.substringBefore(" · ")
+        else -> ""
+    }
     val surface = MaterialTheme.colorScheme.surface
     val ambientGlow = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
     val backgroundModifier = if (surface == Color.Black) {
@@ -209,7 +212,9 @@ fun PlayerSheet(
         ThemedContent {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val viewportHeight = maxHeight
-                val coverSize = minOf(maxHeight - 432.dp, maxWidth - 72.dp).coerceIn(168.dp, 288.dp)
+                val compact = maxHeight < 680.dp
+                val controls = if (compact) 466.dp else 493.dp
+                val coverSize = minOf(maxHeight - controls, maxWidth - 72.dp).coerceIn(132.dp, 288.dp)
                 Column(
                     Modifier
                         .fillMaxSize()
@@ -314,7 +319,7 @@ fun PlayerSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = if (compact) 6.dp else 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         PlayerArtwork(
@@ -704,7 +709,7 @@ fun PlayerSheet(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
                     }
                 }
             }
@@ -764,19 +769,18 @@ fun PlayerSheet(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(top = 6.dp),
-                ) {
-                    PlaybackMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = state.playbackMode == mode,
-                            onClick = { onPlaybackMode(mode) },
-                            label = { Text(mode.label) },
-                        )
-                        Spacer(Modifier.width(8.dp))
+                PlaybackMode.entries.chunked(3).forEach { modes ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        modes.forEach { mode ->
+                            FilterChip(
+                                selected = state.playbackMode == mode,
+                                onClick = { onPlaybackMode(mode) },
+                                label = {
+                                    Text(mode.label, maxLines = 1, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
                 Text(
@@ -840,7 +844,8 @@ fun PlayerSheet(
                             Modifier.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Cover(item.coverUrl, 42)
+                            if (item.isLocal) AudioArtwork(Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)))
+                            else Cover(item.coverUrl, 42)
                             Column(
                                 Modifier
                                     .weight(1f)
@@ -1091,7 +1096,7 @@ private fun PlayerArtwork(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (coverUrl != null) {
+        if (!coverUrl.isNullOrBlank()) {
             AsyncImage(
                 model = coverUrl,
                 contentDescription = null,
@@ -1099,19 +1104,7 @@ private fun PlayerArtwork(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(size * 0.32f),
-                )
-            }
+            AudioArtwork(Modifier.fillMaxSize())
         }
         CoverDanmakuOverlay(
             trackKey = trackKey,
@@ -1119,6 +1112,29 @@ private fun PlayerArtwork(
             enabled = danmakuEnabled,
             isPlaying = isPlaying,
         )
+    }
+}
+
+@Composable
+private fun AudioArtwork(modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val accent = scheme.primary
+    val waves = remember { listOf(0.14f, 0.32f, 0.62f, 0.37f, 0.84f, 1f, 0.48f, 0.68f, 0.27f, 0.44f, 0.15f) }
+    androidx.compose.foundation.Canvas(
+        modifier.background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.secondaryContainer))),
+    ) {
+        val unit = size.minDimension
+        drawCircle(accent.copy(alpha = 0.06f), unit * 0.43f)
+        drawCircle(accent.copy(alpha = 0.09f), unit * 0.34f)
+        waves.forEachIndexed { index, height ->
+            val x = center.x + (index - waves.size / 2) * unit * 0.046f
+            val half = unit * 0.19f * height
+            drawLine(
+                accent, androidx.compose.ui.geometry.Offset(x, center.y - half),
+                androidx.compose.ui.geometry.Offset(x, center.y + half),
+                strokeWidth = unit * 0.026f, cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
+        }
     }
 }
 
