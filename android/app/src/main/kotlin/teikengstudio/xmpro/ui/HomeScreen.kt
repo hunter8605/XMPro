@@ -90,6 +90,8 @@ import teikengstudio.xmpro.model.RANKING_CHANNEL_ID
 import teikengstudio.xmpro.model.RankingListInfo
 import teikengstudio.xmpro.model.Track
 
+private val HomeHeaderInset = 16.dp
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -183,7 +185,7 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = HomeHeaderInset, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CapsuleSearchField(
@@ -203,11 +205,12 @@ fun HomeScreen(
                     if (!showingSearch) TextButton(onClick = onRadio) { Text("电台", fontWeight = FontWeight.SemiBold) }
                 }
                 if (!showingSearch && state.channels.isNotEmpty()) {
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
+                            .padding(start = HomeHeaderInset, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val trackShape = CircleShape
                         val trackFill = if (isDark) {
@@ -234,39 +237,34 @@ fun HomeScreen(
                                 listOf(Color.White.copy(alpha = 0.96f), scheme.outlineVariant.copy(alpha = 0.28f)),
                             )
                         }
-                        Box(
+                        LazyRow(
                             modifier = Modifier
-                                .padding(horizontal = 40.dp)
+                                .weight(1f)
                                 .clip(trackShape)
                                 .background(trackFill)
                                 .border(0.8.dp, trackRim, trackShape)
                                 .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                items(state.channels, key = { it.pageId }) { channel ->
-                                    ChannelTabItem(
-                                        selected = channel.pageId == state.channelId,
-                                        label = channel.title,
-                                        onClick = { onSelectChannel(channel.pageId) },
-                                    )
-                                }
-                                item(key = "ranking-channel") {
-                                    ChannelTabItem(
-                                        selected = isRankingChannel,
-                                        label = "榜单",
-                                        onClick = { onSelectChannel(RANKING_CHANNEL_ID) },
-                                    )
-                                }
+                            items(state.channels, key = { it.pageId }) { channel ->
+                                ChannelTabItem(
+                                    selected = channel.pageId == state.channelId,
+                                    label = channel.title,
+                                    onClick = { onSelectChannel(channel.pageId) },
+                                )
+                            }
+                            item(key = "ranking-channel") {
+                                ChannelTabItem(
+                                    selected = isRankingChannel,
+                                    label = "榜单",
+                                    onClick = { onSelectChannel(RANKING_CHANNEL_ID) },
+                                )
                             }
                         }
                         IconButton(
                             onClick = { editingChannels = true },
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .size(34.dp),
+                            modifier = Modifier.size(34.dp),
                         ) {
                             Icon(
                                 Icons.Filled.Tune,
@@ -1239,7 +1237,7 @@ private fun CategoryDiscoveryHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = HomeHeaderInset, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1868,7 +1866,7 @@ private fun NovelCategoryHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = HomeHeaderInset, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
