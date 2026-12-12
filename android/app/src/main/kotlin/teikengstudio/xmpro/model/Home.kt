@@ -97,4 +97,5 @@ class HistoryRecord(
     val track: Track,
     val positionSeconds: Double,
     val updatedAt: Long,
+    val positionKnown: Boolean = true,
 )

@@ -260,8 +260,7 @@ fun SettingsScreen(
     onSyncProfile: () -> Unit,
     onRenameAccount: (String, String) -> Unit,
     onQuality: (String) -> Unit,
-    onEffect: (String) -> Unit = {},
-    onEffectStrength: (Int) -> Unit = {},
+    onEffect: (teikengstudio.xmpro.player.OutputKind, teikengstudio.xmpro.player.EffectState) -> Unit = { _, _ -> },
     onSkipTrim: (Boolean, Int, Int, String) -> Unit,
     onDanmakuEnabled: (Boolean) -> Unit = {},
     onCheckUpdate: () -> Unit = {},
@@ -509,7 +508,7 @@ fun SettingsScreen(
                                         Text("强度", style = MaterialTheme.typography.bodyMedium)
                                         Slider(
                                             value = state.effectStrength / 100f,
-                                            onValueChange = { onEffectStrength((it * 100).roundToInt()) },
+                                            onValueChange = { onEffect(state.outputs.active, state.outputs.profile().copy(strength = (it * 100).roundToInt())) },
                                             steps = 0,
                                             modifier = Modifier
                                                 .weight(1f)
@@ -702,10 +701,8 @@ fun SettingsScreen(
     }
     if (showEffectSheet) {
         EffectSheet(
-            preset = state.effectPreset,
-            strength = state.effectStrength,
-            onPreset = onEffect,
-            onStrength = onEffectStrength,
+            outputs = state.outputs,
+            onSave = onEffect,
             onDismiss = { showEffectSheet = false },
         )
     }

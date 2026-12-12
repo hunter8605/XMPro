@@ -20,7 +20,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import teikengstudio.xmpro.player.EffectState
+import teikengstudio.xmpro.player.OutputKind
+import teikengstudio.xmpro.player.OutputState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -37,13 +40,17 @@ import teikengstudio.xmpro.player.EffectPreset
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EffectSheet(
-    preset: String,
-    strength: Int,
-    onPreset: (String) -> Unit,
-    onStrength: (Int) -> Unit,
+    outputs: OutputState,
+    onSave: (OutputKind, EffectState) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val current = EffectPreset.of(preset)
+    var editing by remember { mutableStateOf(outputs.active) }
+    var choosing by remember { mutableStateOf(false) }
+    val profile = outputs.profile(editing)
+    val current = profile.preset
+    val strength = profile.strength
+    fun onPreset(id: String) = onSave(editing, profile.copy(preset = EffectPreset.of(id)))
+    fun onStrength(level: Int) = onSave(editing, profile.copy(strength = level))
     val selectable = EffectPreset.entries.filter { it != EffectPreset.Off }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -85,6 +92,26 @@ fun EffectSheet(
                 }
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    (if (outputs.confirmed) "正在输出 · " else "上次配置 · ") + outputs.active.label,
+                    style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
+                )
+                androidx.compose.foundation.layout.Box {
+                    TextButton(onClick = { choosing = true }) { Text("编辑 · " + editing.label + " ▾") }
+                    androidx.compose.material3.DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                        OutputKind.entries.forEach { kind ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(kind.label + " · " + outputs.profile(kind).preset.label) },
+                                onClick = { editing = kind; choosing = false },
+                            )
+                        }
+                    }
+                }
+            }
             if (current != EffectPreset.Off) {
                 Row(
                     modifier = Modifier

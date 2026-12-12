@@ -98,6 +98,7 @@ fun HomeScreen(
     onSearch: (String, String) -> Unit,
     onSearchMore: () -> Unit,
     onClearSearch: () -> Unit,
+    onRadio: () -> Unit,
     onRefreshHome: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     onPlay: (Track) -> Unit,
@@ -197,8 +198,9 @@ fun HomeScreen(
                             keyboard?.hide()
                             onSearch(query, state.searchKind)
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
                     )
+                    if (!showingSearch) TextButton(onClick = onRadio) { Text("电台", fontWeight = FontWeight.SemiBold) }
                 }
                 if (!showingSearch && state.channels.isNotEmpty()) {
                     Box(

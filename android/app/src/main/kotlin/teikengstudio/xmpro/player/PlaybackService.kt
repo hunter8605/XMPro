@@ -51,6 +51,7 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
 
     private val effects = AudioEffects()
+    private val routes by lazy { RouteMonitor((application as XmproApp).container.outputs) }
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var audioSessionId = 0
 
@@ -245,7 +246,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun getAvailableCommands(): Player.Commands {
             val base = super.getAvailableCommands()
-            if (mediaItemCount == 0) return base
+            if (mediaItemCount == 0 || currentMediaItem?.mediaId?.startsWith("radio:") == true) return base
             return base.buildUpon()
                 .add(COMMAND_SEEK_TO_PREVIOUS)
                 .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
@@ -255,6 +256,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun isCommandAvailable(command: Int): Boolean {
+            if (command in QUEUE_COMMANDS && currentMediaItem?.mediaId?.startsWith("radio:") == true) return false
             if (mediaItemCount > 0 && command in QUEUE_COMMANDS) return true
             return super.isCommandAvailable(command)
         }
@@ -264,23 +266,17 @@ class PlaybackService : MediaSessionService() {
 
         // The first episode has nowhere to go, and stepping back there restarts
         // it, so the button stays available instead of vanishing.
-        override fun hasPreviousMediaItem(): Boolean = mediaItemCount > 0
+        override fun hasPreviousMediaItem(): Boolean = mediaItemCount > 0 && currentMediaItem?.mediaId?.startsWith("radio:") != true
 
         override fun seekToNext() = dispatchQueueCommand(PlaybackQueueBridge.Command.Next)
 
         override fun seekToNextMediaItem() = dispatchQueueCommand(PlaybackQueueBridge.Command.Next)
 
-        @Deprecated("Deprecated in Java")
-        @Suppress("DEPRECATION")
-        override fun seekToNextWindow() = dispatchQueueCommand(PlaybackQueueBridge.Command.Next)
 
         override fun seekToPrevious() = dispatchQueueCommand(PlaybackQueueBridge.Command.Previous)
 
         override fun seekToPreviousMediaItem() = dispatchQueueCommand(PlaybackQueueBridge.Command.Previous)
 
-        @Deprecated("Deprecated in Java")
-        @Suppress("DEPRECATION")
-        override fun seekToPreviousWindow() = dispatchQueueCommand(PlaybackQueueBridge.Command.Previous)
     }
 
     private fun dispatchQueueCommand(command: PlaybackQueueBridge.Command) {
@@ -359,6 +355,10 @@ class PlaybackService : MediaSessionService() {
             return
         }
         val currentId = exo.currentMediaItem?.mediaId ?: snapshot.playingId ?: persisted?.track?.id
+        if (currentId?.startsWith("radio:") == true) {
+            endTransition()
+            return
+        }
         val baseIndex = currentId?.let { id -> tracks.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
             ?: snapshot.index.takeIf { it in tracks.indices }
             ?: persisted?.index?.takeIf { it in tracks.indices }
@@ -381,6 +381,7 @@ class PlaybackService : MediaSessionService() {
             return
         }
         val targetTrack = tracks[targetIndex]
+        if (targetTrack.isRadio) { endTransition(); return }
         fallbackAdvanceJob?.cancel()
         fallbackAdvanceJob = serviceScope.launch {
             try {
@@ -477,7 +478,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val exo = ExoPlayer.Builder(this)
-            .setRenderersFactory(SmartSkip.renderersFactory(this))
+            .setRenderersFactory(SmartSkip.renderersFactory(this, routes))
             // Short initial buffer for speech, keep a larger margin after a stall.
             .setLoadControl(
                 androidx.media3.exoplayer.DefaultLoadControl.Builder()
@@ -504,6 +505,8 @@ class PlaybackService : MediaSessionService() {
                 setHandleAudioBecomingNoisy(true)
             }
         exo.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) = routes.active(isPlaying)
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_ENDED -> {
@@ -581,6 +584,7 @@ class PlaybackService : MediaSessionService() {
         fallbackAdvanceJob = null
         endTransition()
         serviceScope.cancel()
+        routes.release()
         effects.release()
         session?.run {
             player.clearMediaItems()

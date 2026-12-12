@@ -41,8 +41,9 @@ import teikengstudio.xmpro.model.UpdatePage
 import teikengstudio.xmpro.model.xmlyIdentifier
 import teikengstudio.xmpro.model.XmlyException
 import teikengstudio.xmpro.model.episodeHint
-import teikengstudio.xmpro.player.EffectBus
-import teikengstudio.xmpro.player.EffectPreset
+import teikengstudio.xmpro.player.EffectState
+import teikengstudio.xmpro.player.OutputKind
+import teikengstudio.xmpro.player.OutputState
 import teikengstudio.xmpro.player.PlaybackMode
 import teikengstudio.xmpro.player.PlaybackQueueBridge
 import teikengstudio.xmpro.player.PlaybackTransition
@@ -84,6 +85,9 @@ data class UiState(
     val albumError: String? = null,
     val playing: Track? = null,
     val playRequestedAt: Long = 0L,
+    val checkingCloud: Boolean = false,
+    val cloudConflict: Boolean = false,
+    val deviceResumeMs: Long = 0,
     val preparing: Boolean = false,
     val buffering: Boolean = false,
     val playError: String? = null,
@@ -172,6 +176,7 @@ data class UiState(
     /** App-level playback volume, 0..1. */
     val playVolume: Float = 1f,
     /** Sound preset id, see EffectPreset. */
+    val outputs: OutputState = OutputState(),
     val effectPreset: String = "off",
     /** Preset intensity, 0..100. */
     val effectStrength: Int = 50,
@@ -287,6 +292,8 @@ private data class PreparedEpisode(
 )
 
 class MainViewModel(private val context: Context, private val container: AppContainer) : ViewModel() {
+    val radio = teikengstudio.xmpro.api.RadioDirectory(teikengstudio.xmpro.api.XmlyHttp())
+    private val cloud = teikengstudio.xmpro.api.CloudProgress()
     private var ticker: Job? = null
     private val playback = container.playback
     private val login = XmlyLogin(deviceOverride = container.deviceId)
@@ -382,11 +389,13 @@ class MainViewModel(private val context: Context, private val container: AppCont
     private var danmakuJob: Job? = null
 
     init {
-        // Hand the stored preset to the service before anything plays.
-        EffectBus.publish(
-            EffectPreset.of(container.effectPreset()),
-            container.effectStrength(),
-        )
+        viewModelScope.launch {
+            container.outputs.state.collect { outputs ->
+                _state.update {
+                    it.copy(outputs = outputs, effectPreset = outputs.profile().preset.id, effectStrength = outputs.profile().strength)
+                }
+            }
+        }
         restoreSession()
         viewModelScope.launch {
             val tracks = withContext(Dispatchers.IO) { container.localAudio.tracks() }
@@ -1507,11 +1516,16 @@ class MainViewModel(private val context: Context, private val container: AppCont
     }
 
     /** Plays [track] inside [queue] so next/previous walk the same list. */
-    fun playQueue(queue: List<Track>, index: Int, resumePositionMs: Long = 0) {
+    fun playQueue(queue: List<Track>, index: Int, resumePositionMs: Long = 0, verifyCloud: Boolean = false) {
         val track = queue.getOrNull(index) ?: return
         val requestedAt = android.os.SystemClock.elapsedRealtime()
         startPending = true
         val previous = _state.value
+        val account = container.activeAccount
+        val verify = verifyCloud && account != null && !track.isLocal && !track.isRadio
+        val localPlace = previous.albumPositions[track.albumKey]?.firstOrNull { it.track.id == track.id }
+            ?.takeIf { account == previous.account }
+        val deviceMs = localPlace?.let { (it.positionSeconds * 1000).toLong() } ?: resumePositionMs
         val keepFull = previous.queueAll.isNotEmpty() && (queue === previous.queue || queue === previous.queueAll)
         val keepRange = keepFull && queue === previous.queue
         if (!keepFull) {
@@ -1524,7 +1538,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         outroSkippedTrackId = null
         // Report the outgoing track before the player swaps media.
         playJob?.cancel()
-        if (sessionTrack != null && sessionTrack?.id != track.id) syncProgress()
+        if (sessionTrack != null && (sessionTrack?.id != track.id || verify)) syncProgress()
         sessionTrack = null
         resolvingPlayRequest = true
         ticker?.cancel()
@@ -1535,6 +1549,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
             it.copy(
                 playing = track, playingTitle = track.title, isPlaying = false, playRequestedAt = requestedAt,
                 playingQuality = "", audioInfo = "", preparing = true, buffering = false,
+                checkingCloud = verify, cloudConflict = false, deviceResumeMs = deviceMs,
                 playError = null, restoredSession = false, durationMs = (track.duration * 1000).toLong(),
             )
         }
@@ -1562,13 +1577,38 @@ class MainViewModel(private val context: Context, private val container: AppCont
         playJob = viewModelScope.launch {
             try {
                 val quality = _state.value.quality
-                val account = container.activeAccount
+                val cloudRead = if (verify) async(Dispatchers.IO) {
+                    runCatching {
+                        val history = XmlyHistory(container.client(account))
+                        cloud.resume(account, track, localPlace, { account == container.activeAccount }) {
+                            history.progress(track.albumKey, track.number)
+                        }
+                    }
+                } else null
                 val smartTrim = previous.skipTrimEnabled &&
                     previous.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART
                 val source = async(Dispatchers.IO) { runCatching { resolveEpisode(track, index, quality, account) } }
                 val recommendation = if (smartTrim && track.albumKey.isNotEmpty()) {
                     async { ensureSkipSegment(track.albumKey) }
                 } else null
+                val checked = cloudRead?.await()
+                if (request != playRequest) return@launch
+                if (verify && account != container.activeAccount) {
+                    stopPlayback()
+                    return@launch
+                }
+                if (checked?.isFailure == true) {
+                    source.cancel()
+                    recommendation?.cancel()
+                    resolvingPlayRequest = false
+                    PlaybackQueueBridge.notifyTransitionFinished()
+                    _position.value = deviceMs
+                    _state.update {
+                        it.copy(preparing = false, checkingCloud = false, cloudConflict = true, playError = "云端进度尚未确认")
+                    }
+                    return@launch
+                }
+                val resumeMs = checked?.getOrNull() ?: resumePositionMs
                 val prepared = source.await().getOrThrow()
                 val played = prepared.track
                 // A newer tap already won; drop this result instead of overriding it.
@@ -1578,14 +1618,18 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     else recommendation?.await() ?: skipSegmentCache[albumKey]
                 if (request != playRequest) return@launch
                 applyRecommendedSkipState(albumKey, segment)
-                val startAt = if (resumePositionMs > 0) {
-                    resumePositionMs
+                val startAt = if (track.isLive) androidx.media3.common.C.TIME_UNSET else if (resumeMs > 0) {
+                    resumeMs
                 } else {
-                    introSeekMs(played.duration, albumKey)
+                    if (track.isRadio) 0L else introSeekMs(played.duration, albumKey)
+                }
+                if (!track.isLocal && !track.isRadio && account != container.activeAccount) {
+                    stopPlayback()
+                    return@launch
                 }
                 val ready = prepared.copy(startPositionMs = startAt)
                 playback.setVolume(_state.value.playVolume)
-                playback.setSpeed(_state.value.speed)
+                playback.setSpeed(if (track.isLive) 1f else _state.value.speed)
                 playback.start(
                     url = ready.url,
                     title = ready.track.title,
@@ -1600,6 +1644,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 ) {
                     if (request != playRequest) return@start
                     resolvingPlayRequest = false
+                    _position.value = startAt.coerceAtLeast(0L)
                     sessionTrack = ready.track
                     sessionStartedAt = System.currentTimeMillis()
                     sessionIdentity = ready.accountIdentity
@@ -1608,10 +1653,10 @@ class MainViewModel(private val context: Context, private val container: AppCont
                             playing = ready.track,
                             playingQuality = ready.quality, playingTitle = ready.track.title,
                             durationMs = ready.durationMs,
-                            preparing = false, restoredSession = false,
+                            preparing = false, checkingCloud = false, restoredSession = false,
                         )
                     }
-                    if (!played.isLocal) prefetchDanmaku(played.number)
+                    if (!played.isLocal && !played.isRadio) prefetchDanmaku(played.number)
                     publishQueue()
                     persistSession(startAt)
                     // Whatever the entry point was, the play list becomes the
@@ -1620,7 +1665,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     // Record the switch immediately: leaving the app straight
                     // after picking another episode must still move the cloud
                     // history, and the exit write may not survive the process.
-                    syncProgress(startAt)
+                    if (!verify) syncProgress(startAt)
                     schedulePreloadNext()
                 }
             } catch (error: Exception) {
@@ -1628,7 +1673,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                     resolvingPlayRequest = false
                     PlaybackQueueBridge.notifyTransitionFinished()
                     _state.update { state ->
-                        state.copy(preparing = false, playError = describe(error), message = describe(error))
+                        state.copy(preparing = false, checkingCloud = false, playError = describe(error), message = describe(error))
                     }
                 }
             }
@@ -1642,6 +1687,13 @@ class MainViewModel(private val context: Context, private val container: AppCont
         quality: String,
         account: String?,
     ): PreparedEpisode {
+        if (track.isRadio) {
+            val schedule = radio.schedule(requireNotNull(track.stationId))
+            return PreparedEpisode(
+                index, track, schedule.url(track), if (track.isLive) "电台直播" else "电台回听",
+                null, (track.duration * 1000).toLong(),
+            )
+        }
         // A downloaded episode plays from disk: no resolution round trip, no
         // signed URL to expire, and it works with no network at all.
         val local = container.localAudio.fileFor(track) ?: container.downloads.localFile(track.id)
@@ -1742,7 +1794,17 @@ class MainViewModel(private val context: Context, private val container: AppCont
     fun playAlbumFrom(track: Track, resumePositionMs: Long = 0) {
         val tracks = _state.value.albumTracks()
         val index = tracks.indexOfFirst { it.id == track.id }
-        if (index >= 0) playQueue(tracks, index, resumePositionMs) else playInAlbum(track, resumePositionMs)
+        if (index >= 0) playQueue(tracks, index, resumePositionMs, verifyCloud = true)
+        else resumeCloud(track, resumePositionMs)
+    }
+
+    fun resumeCloud(track: Track, positionMs: Long) {
+        playQueue(listOf(track), 0, positionMs, verifyCloud = true)
+    }
+
+    fun resumeFromDevice() {
+        val current = _state.value
+        if (current.cloudConflict) playQueue(current.queue, current.queueIndex, current.deviceResumeMs)
     }
 
     /** Plays the "listening updates" feed from [track]'s position. */
@@ -1773,6 +1835,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     fun next() {
         val current = _state.value
+        if (current.playing?.isRadio == true) return
         val (list, base) = activeQueueAndIndex(current)
         val index = preloadedNext?.queueIndex?.takeIf { list === current.queue }
             ?: nextPlaybackIndex(current.playbackMode, base, list.size, false, Random.nextInt())
@@ -1794,6 +1857,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
      */
     fun previous() {
         val current = _state.value
+        if (current.playing?.isRadio == true) return
         val (list, base) = activeQueueAndIndex(current)
         val index = previousPlaybackIndex(current.playbackMode, base, list.size, Random.nextInt())
         if (index == null) {
@@ -1819,7 +1883,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 size = list.size,
                 tracks = list,
                 playingId = current.playing?.id,
-                mode = current.playbackMode, sleepAtTrackEnd = current.sleepAtTrackEnd,
+                mode = if (current.playing?.isRadio == true) PlaybackMode.CurrentOnly else current.playbackMode,
+                sleepAtTrackEnd = current.sleepAtTrackEnd,
             ),
         )
     }
@@ -1844,6 +1909,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (preloadedNext != null || preloadJob?.isActive == true) return
         val current = _state.value
         val playing = current.playing ?: return
+        if (playing.isRadio) return
         if (resolvingPlayRequest || current.restoredSession || current.sleepAtTrackEnd || !playback.hasMedia()) return
         if (current.queue.getOrNull(current.queueIndex)?.id != playing.id) return
         val remaining = current.durationMs - playback.currentPosition()
@@ -1982,8 +2048,10 @@ class MainViewModel(private val context: Context, private val container: AppCont
             return
         }
         val (list, base) = activeQueueAndIndex(current)
-        val target = preloadedNext?.queueIndex?.takeIf { list === current.queue }
-            ?: nextPlaybackIndex(current.playbackMode, base, list.size, true, Random.nextInt())
+        val target = if (current.playing?.isRadio == true) null else {
+            preloadedNext?.queueIndex?.takeIf { list === current.queue }
+                ?: nextPlaybackIndex(current.playbackMode, base, list.size, true, Random.nextInt())
+        }
         when {
             target == null -> {
                 syncProgress()
@@ -2014,7 +2082,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
     }
 
     private fun prefetchDanmaku(number: String) {
-        if (number.startsWith("local:") || number.isEmpty() || !_state.value.danmakuEnabled) return
+        if (number.startsWith("radio:") || number.startsWith("local:") || number.isEmpty() || !_state.value.danmakuEnabled) return
         danmakuCache[number]?.let { cached ->
             _state.update { it.copy(danmakuComments = cached, danmakuTrackNumber = number) }
             return
@@ -2240,21 +2308,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
         _state.update { it.copy(speed = value) }
     }
 
-    /** Switches the sound preset; the service listens on [EffectBus]. */
-    fun setEffect(preset: String) {
-        val resolved = EffectPreset.of(preset)
-        val strength = _state.value.effectStrength
-        container.setEffect(resolved.id, strength)
-        EffectBus.publish(resolved, strength)
-        _state.update { it.copy(effectPreset = resolved.id) }
-    }
-
-    fun setEffectStrength(strength: Int) {
-        val value = strength.coerceIn(0, 100)
-        val preset = EffectPreset.of(_state.value.effectPreset)
-        container.setEffect(preset.id, value)
-        EffectBus.publish(preset, value)
-        _state.update { it.copy(effectStrength = value) }
+    fun setEffect(output: OutputKind, setting: EffectState) {
+        container.outputs.save(output, setting)
     }
 
     /**
@@ -2265,8 +2320,9 @@ class MainViewModel(private val context: Context, private val container: AppCont
      * recorded nothing at all.
      */
     fun onAppBackgrounded() {
-        if (sessionTrack == null) return
+        if (sessionTrack == null || !_state.value.isPlaying) return
         syncProgress()
+        persistSession()
     }
 
     /**
@@ -2545,7 +2601,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
     fun togglePlayback() {
         if (resolvingPlayRequest) return
         if (_state.value.playError != null) {
-            playQueue(_state.value.queue, _state.value.queueIndex, _position.value)
+            playQueue(_state.value.queue, _state.value.queueIndex, _position.value, _state.value.cloudConflict)
             return
         }
         val current = _state.value
@@ -2561,6 +2617,10 @@ class MainViewModel(private val context: Context, private val container: AppCont
             return
         }
         val wasPlaying = current.isPlaying
+        if (!wasPlaying && restored?.isLive == true) {
+            play(restored)
+            return
+        }
         playback.toggle()
         if (wasPlaying) {
             // Pausing ends one listening interval; resuming starts a new one.
@@ -2609,7 +2669,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
     private fun persistSession(positionMs: Long = playback.currentPosition()) {
         val current = _state.value
         val track = current.playing ?: return
-        if (current.queue.isEmpty() || current.preparing || current.playError != null) return
+        if (track.isRadio || current.queue.isEmpty() || current.preparing || current.playError != null) return
         if (track.isLocal) container.localAudio.remember(track, positionMs)
         runCatching {
             container.savePlaySession(
@@ -2654,7 +2714,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
         _state.update {
             it.copy(
                 playing = null, playingTitle = null, isPlaying = false, playRequestedAt = 0L,
-                preparing = false, buffering = false, playError = null, audioInfo = "",
+                preparing = false, checkingCloud = false, cloudConflict = false,
+                buffering = false, playError = null, audioInfo = "",
                 queue = emptyList(), queueAll = emptyList(), queueIndex = 0,
                 restoredSession = false,
                 queueLoading = false,
@@ -3053,6 +3114,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
 
     private fun syncProgress(positionOverrideMs: Long? = null) {
         val track = sessionTrack ?: return
+        if (track.isRadio) return
         if (track.isLocal) {
             container.localAudio.remember(track, positionOverrideMs ?: playback.currentPosition())
             return
@@ -3061,7 +3123,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
         if (started <= 0) return
         val position = (positionOverrideMs ?: playback.currentPosition()).coerceAtLeast(0) / 1000.0
         val endedAt = System.currentTimeMillis()
-        val identity = sessionIdentity ?: container.activeAccount
+        val identity = sessionIdentity ?: return
+        if (identity != container.activeAccount || track.albumKey.isEmpty()) return
         // Written before the network call so a failed sync still keeps the place
         // reachable from this device.
         runCatching { container.rememberPosition(track, position) }
@@ -3069,8 +3132,19 @@ class MainViewModel(private val context: Context, private val container: AppCont
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    XmlyHistory(container.client(identity))
-                        .sync(track, position, started.coerceAtLeast(1), endedAt)
+                    val history = XmlyHistory(container.client(identity))
+                    cloud.write(
+                        identity, track, position.toLong(), endedAt,
+                        active = { container.activeAccount == identity },
+                        send = { history.sync(track, position, started.coerceAtLeast(1), endedAt) },
+                        read = { history.newest().firstOrNull { it.track.id == track.id } },
+                    )
+                }
+            }.onSuccess { result ->
+                if (identity != container.activeAccount) return@onSuccess
+                if (result == teikengstudio.xmpro.api.SyncResult.Newer) refreshHistory()
+                if (result == teikengstudio.xmpro.api.SyncResult.Unconfirmed && _state.value.playing?.id == track.id && !_state.value.isPlaying) {
+                    _state.update { it.copy(message = "本机进度已保存, 云端暂未确认") }
                 }
             }.onFailure { error ->
                 // A missing or expired login is the one failure the user can act
@@ -3148,7 +3222,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                 if (sleepTimerExpired(current)) return@launch
                 val duration = current.durationMs
                 ensurePreloadNext()
-                val outro = if (!current.skipTrimEnabled) {
+                val outro = if (current.playing?.isRadio == true || !current.skipTrimEnabled) {
                     0L
                 } else if (current.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL) {
                     current.outroSkipSeconds * 1000L
@@ -3561,6 +3635,8 @@ class MainViewModel(private val context: Context, private val container: AppCont
      */
     fun switchAccount(identity: String) {
         if (identity == _state.value.account) return
+        if (_state.value.checkingCloud || _state.value.cloudConflict) stopPlayback()
+        invalidatePreload()
         viewModelScope.launch {
             _state.update { it.copy(accountBusy = true) }
             try {
@@ -3585,6 +3661,7 @@ class MainViewModel(private val context: Context, private val container: AppCont
                         message = "已切换账号",
                     )
                 }
+                refreshPositions()
                 refreshListening()
                 loadHome()
             } catch (error: Exception) {

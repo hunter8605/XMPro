@@ -74,6 +74,7 @@ fun ShellScreen(
     val viewModel: MainViewModel = viewModel { MainViewModel(context, container) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     var selectedIndex by rememberSaveable { mutableStateOf(0) }
+    var radioOpen by rememberSaveable { mutableStateOf(false) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     var themeMode by remember { mutableStateOf(viewModel.themeMode()) }
     val snackbar = remember { SnackbarHostState() }
@@ -180,7 +181,14 @@ fun ShellScreen(
             ) { destination ->
                 when (destination) {
                     Destination.Home -> Box(Modifier.fillMaxSize().then(topInset)) {
-                        HomeScreen(
+                        if (radioOpen) RadioScreen(
+                            directory = viewModel.radio,
+                            bottomInset = contentBottom,
+                            playerOpen = playerOpen,
+                            onPlay = { playerOpen = true; viewModel.play(it) },
+                            onExit = { radioOpen = false },
+                        ) else HomeScreen(
+                        onRadio = { radioOpen = true },
                         state = state,
                         bottomInset = contentBottom,
                         onSearch = viewModel::search,
@@ -224,6 +232,7 @@ fun ShellScreen(
                         // saved position may legitimately be zero, and routing
                         // those to the update feed made the tap do nothing.
                         onPlay = { track, positionMs -> playerOpen = true; viewModel.playInAlbum(track, positionMs) },
+                        onResumeCloud = { track, ms -> playerOpen = true; viewModel.resumeCloud(track, ms) },
                         onPlayUpdate = { playerOpen = true; viewModel.playUpdates(it) },
                         onUnsubscribe = { viewModel.setSubscribed(it, false) },
                         onUnfavorite = { viewModel.setFavorite(it, false) },
@@ -263,7 +272,6 @@ fun ShellScreen(
                         onRenameAccount = viewModel::renameAccount,
                         onQuality = viewModel::setQuality,
                         onEffect = viewModel::setEffect,
-                        onEffectStrength = viewModel::setEffectStrength,
                         onSkipTrim = viewModel::setSkipTrim,
                         onDanmakuEnabled = viewModel::setDanmakuEnabled,
                         onCheckUpdate = viewModel::checkUpdate,
@@ -417,6 +425,7 @@ fun ShellScreen(
                     positionMs = viewModel.positionMs,
                     onDismiss = { playerOpen = false },
                     onToggle = viewModel::togglePlayback,
+                    onLocalResume = viewModel::resumeFromDevice,
                     onStop = {
                         viewModel.stopPlayback()
                         playerOpen = false
@@ -427,7 +436,6 @@ fun ShellScreen(
                     onSeek = viewModel::seekTo,
                     onSpeedChange = viewModel::setSpeed,
                     onEffect = viewModel::setEffect,
-                    onEffectStrength = viewModel::setEffectStrength,
                     onFavorite = viewModel::toggleFavoriteOfPlaying,
                     isFavorite = state.playing?.let { track -> track.id in state.favoriteIds } == true,
                     onBookmark = viewModel::saveBookmark,

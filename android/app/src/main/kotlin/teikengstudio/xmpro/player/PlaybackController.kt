@@ -205,7 +205,7 @@ class PlaybackController(private val context: Context) {
                     artworkUrl = artworkUrl,
                     durationMs = durationMs,
                 ),
-                startPositionMs.coerceAtLeast(0),
+                if (startPositionMs == C.TIME_UNSET) C.TIME_UNSET else startPositionMs.coerceAtLeast(0),
             )
             media.prepare()
             media.play()

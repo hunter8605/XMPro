@@ -1,5 +1,6 @@
 package teikengstudio.xmpro.model
 
+private val radioId = Regex("radio:[1-9][0-9]{0,15}(?::[0-9]{13})?")
 private val localId = Regex("local:[0-9a-f]{64}")
 
 /** Minimal track view; artwork/metadata caching arrives with the catalogue port. */
@@ -18,10 +19,14 @@ class Track(
     val intro: String = "",
     val raw: Map<String, Any?> = emptyMap(),
 ) {
+    val isRadio = radioId.matches(rawId)
+    val stationId = if (isRadio) rawId.substringAfter(':').substringBefore(':').toLong() else null
+    val broadcastStart = if (isRadio) rawId.substringAfter(':').substringAfter(':', "").toLongOrNull() else null
+    val isLive get() = isRadio && broadcastStart == null
     val isLocal: Boolean = localId.matches(rawId)
-    val id: String = if (isLocal) rawId else "xmly:${xmlyIdentifier(rawId)}"
-    val albumKey: String = if (isLocal || albumId.isEmpty()) "" else xmlyIdentifier(albumId)
-    val number: String get() = if (isLocal) id else id.substringAfter(':')
+    val id: String = if (isLocal || isRadio) rawId else "xmly:${xmlyIdentifier(rawId)}"
+    val albumKey: String = if (isLocal || isRadio || albumId.isEmpty()) "" else xmlyIdentifier(albumId)
+    val number: String get() = if (isLocal || isRadio) id else id.substringAfter(':')
 
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "id" to id,

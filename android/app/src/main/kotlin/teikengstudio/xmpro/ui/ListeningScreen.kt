@@ -82,6 +82,7 @@ fun ListeningScreen(
     onRefresh: () -> Unit,
     onOpenAlbum: (String) -> Unit,
     onPlay: (Track, Long) -> Unit,
+    onResumeCloud: (Track, Long) -> Unit,
     /** Episodes of the update feed belong to a queue the feed itself defines. */
     onPlayUpdate: (Track) -> Unit = { track -> onPlay(track, 0) },
     onUnsubscribe: (String) -> Unit,
@@ -232,7 +233,7 @@ fun ListeningScreen(
                     state = state,
                     bottomInset = bottomInset,
                     filter = filtered,
-                    onPlay = onPlay,
+                    onPlay = onResumeCloud,
                     onDelete = onDeleteHistory,
                     onBarsHidden = onBarsHidden,
                 )

@@ -36,7 +36,7 @@ object SmartSkip {
     @Volatile
     private var forceSilenceSkip = false
 
-    fun renderersFactory(context: Context): DefaultRenderersFactory {
+    internal fun renderersFactory(context: Context, routes: RouteMonitor): DefaultRenderersFactory {
         val silence = SilenceSkippingAudioProcessor(
             MIN_SILENCE_US, MAX_KEEP_US.toFloat() / MIN_SILENCE_US.toFloat(),
             MIN_SILENCE_US, 0, 0x200.toShort(),
@@ -49,6 +49,10 @@ object SmartSkip {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink = DefaultAudioSink.Builder(context)
+                .setAudioTrackProvider { config, attributes, session, owner ->
+                    DefaultAudioSink.AudioTrackProvider.DEFAULT
+                        .getAudioTrack(config, attributes, session, owner).also(routes::attach)
+                }
                 .setAudioProcessorChain(
                     DefaultAudioSink.DefaultAudioProcessorChain(
                         arrayOf<androidx.media3.common.audio.AudioProcessor>(EffectBus.dsp),

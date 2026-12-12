@@ -26,6 +26,12 @@ const val DEFAULT_SKIP_SECONDS = 15
 class AppContainer(context: Context) {
     val localAudio by lazy { LocalLibrary(context.applicationContext) }
     private val appContext = context.applicationContext
+    val outputs by lazy {
+        teikengstudio.xmpro.player.OutputProfiles(
+            appContext,
+            teikengstudio.xmpro.player.EffectState(teikengstudio.xmpro.player.EffectPreset.of(effectPreset()), effectStrength()),
+        )
+    }
 
     val store: AppStorage = AppStorage.open(
         File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "xmpro").absolutePath,
@@ -548,15 +554,6 @@ class AppContainer(context: Context) {
     /** Preset intensity, 0..100. */
     fun effectStrength(): Int = (store.state().optJSONObject("settings")
         ?.optJSONObject("playback")?.optInt("effectStrength", 50) ?: 50).coerceIn(0, 100)
-
-    fun setEffect(preset: String, strength: Int) {
-        store.transaction { state ->
-            val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
-            val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
-            playback.put("effectPreset", preset)
-            playback.put("effectStrength", strength.coerceIn(0, 100))
-        }
-    }
 
     /**
      * Skip points as a share of the track, in per-thousand.

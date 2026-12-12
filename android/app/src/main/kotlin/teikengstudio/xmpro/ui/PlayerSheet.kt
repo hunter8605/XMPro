@@ -107,14 +107,14 @@ fun PlayerSheet(
     positionMs: StateFlow<Long>,
     onDismiss: () -> Unit,
     onToggle: () -> Unit,
+    onLocalResume: () -> Unit,
     onStop: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onSkip: (Long) -> Unit,
     onSeek: (Long) -> Unit,
     onSpeedChange: (Float) -> Unit,
-    onEffect: (String) -> Unit = {},
-    onEffectStrength: (Int) -> Unit = {},
+    onEffect: (teikengstudio.xmpro.player.OutputKind, teikengstudio.xmpro.player.EffectState) -> Unit = { _, _ -> },
     onFavorite: () -> Unit,
     onBookmark: () -> Unit,
     isFavorite: Boolean,
@@ -150,7 +150,9 @@ fun PlayerSheet(
             if (elapsed < 5000) android.util.Log.d("XMProStart", "player UI composed in ${elapsed}ms")
         }
     }
-    val online = track != null && !track.isLocal
+    val radio = track?.isRadio == true
+    val live = track?.isLive == true
+    val online = track != null && !track.isLocal && !radio
     val waiting = state.preparing || state.buffering
     var queueOpen by remember { mutableStateOf(false) }
     var timerOpen by remember { mutableStateOf(false) }
@@ -171,6 +173,7 @@ fun PlayerSheet(
     val effectPreset = teikengstudio.xmpro.player.EffectPreset.of(state.effectPreset)
     val effectActive = effectPreset != teikengstudio.xmpro.player.EffectPreset.Off
     val qualityLabel = when {
+        radio -> if (live) "直播" else "回听"
         state.playingQuality == "本地文件" -> "本地"
         state.audioInfo.isNotEmpty() -> state.audioInfo.substringBefore(" · ")
         else -> ""
@@ -420,6 +423,7 @@ fun PlayerSheet(
 
                         val status = when {
                             state.playError != null -> state.playError + " · 点击重试"
+                            state.checkingCloud -> "正在核对云端进度…"
                             state.preparing -> "正在准备音频…"
                             state.buffering -> "正在缓冲…"
                             state.audioInfo.isNotEmpty() -> "音轨 · " + state.audioInfo
@@ -437,12 +441,17 @@ fun PlayerSheet(
                             ),
                         )
 
+                        if (state.cloudConflict) {
+                            TextButton(onClick = onLocalResume) {
+                                Text("使用本机记录 · " + formatDuration(state.deviceResumeMs / 1000.0))
+                            }
+                        }
                         // Playback progress slider + tabular timestamps.
                         val total = state.durationMs.coerceAtLeast(0)
                         val livePosition by positionMs.collectAsState()
                         val dragging = dragPosition >= 0f
                         val shown = if (dragging) dragPosition.toLong() else livePosition
-                        Slider(
+                        if (!live) Slider(
                             value = if (total > 0) (shown.toFloat() / total).coerceIn(0f, 1f) else 0f,
                             onValueChange = { value ->
                                 if (total > 0) dragPosition = value * total
@@ -458,7 +467,7 @@ fun PlayerSheet(
                                 .fillMaxWidth()
                                 .padding(top = 8.dp),
                         )
-                        Row(
+                        if (!live) Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 2.dp),
@@ -497,7 +506,7 @@ fun PlayerSheet(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(
+                            if (!live) IconButton(
                                 onClick = { onSkip(-10_000) },
                                 modifier = Modifier.size(44.dp),
                             ) {
@@ -508,7 +517,7 @@ fun PlayerSheet(
                                     modifier = Modifier.size(24.dp),
                                 )
                             }
-                            IconButton(
+                            if (!radio) IconButton(
                                 onClick = onPrevious,
                                 modifier = Modifier.size(48.dp),
                             ) {
@@ -537,7 +546,7 @@ fun PlayerSheet(
                                     modifier = Modifier.size(28.dp),
                                 )
                             }
-                            IconButton(
+                            if (!radio) IconButton(
                                 onClick = onNext,
                                 modifier = Modifier.size(48.dp),
                             ) {
@@ -548,7 +557,7 @@ fun PlayerSheet(
                                     modifier = Modifier.size(28.dp),
                                 )
                             }
-                            IconButton(
+                            if (!live) IconButton(
                                 onClick = { onSkip(30_000) },
                                 modifier = Modifier.size(44.dp),
                             ) {
@@ -568,7 +577,7 @@ fun PlayerSheet(
                                 .padding(top = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            PlayerToolAction(
+                            if (!live) PlayerToolAction(
                                 label = "倍速",
                                 active = state.speed != 1f,
                                 onClick = { speedOpen = true },
@@ -602,7 +611,7 @@ fun PlayerSheet(
                                 )
                             }
                             // Tap opens the trim sheet; long press quick-toggles skip trim.
-                            PlayerToolAction(
+                            if (!radio) PlayerToolAction(
                                 label = "跳过头尾",
                                 active = state.skipTrimEnabled,
                                 enabled = track != null,
@@ -643,7 +652,7 @@ fun PlayerSheet(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
-                            PlayerToolAction(
+                            if (!radio) PlayerToolAction(
                                 label = "书签",
                                 active = false,
                                 enabled = track != null,
@@ -666,7 +675,11 @@ fun PlayerSheet(
                             activeQueueIndex in state.queue.indices -> "第 ${activeQueueIndex + 1} / ${state.queue.size} 集"
                             else -> "共 ${state.queue.size} 集"
                         }
-                        Surface(
+                        if (radio) {
+                            TextButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (live) "结束直播收听" else "结束回听")
+                            }
+                        } else Surface(
                             onClick = { queueOpen = true },
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -926,10 +939,8 @@ fun PlayerSheet(
 
     if (effectOpen) {
         EffectSheet(
-            preset = state.effectPreset,
-            strength = state.effectStrength,
-            onPreset = onEffect,
-            onStrength = onEffectStrength,
+            outputs = state.outputs,
+            onSave = onEffect,
             onDismiss = { effectOpen = false },
         )
     }
