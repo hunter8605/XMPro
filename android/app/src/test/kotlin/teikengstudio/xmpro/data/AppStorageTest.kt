@@ -21,6 +21,24 @@ class AppStorageTest {
     }
 
     @Test
+    fun migratesOnceWithoutOpeningExternalLock() {
+        val old = tempRoot()
+        val privateDir = tempRoot()
+        val original = AppStorage.defaultState().apply { getJSONObject("settings").put("test", "before") }.toString()
+        File(old, "state.json").writeText(original)
+        File(old, "state.lock").mkdir()
+        val migrated = AppStorage.open(privateDir.absolutePath, old)
+        assertEquals("before", migrated.state().getJSONObject("settings").getString("test"))
+        migrated.transaction { it.getJSONObject("settings").put("test", "after") }
+        migrated.close()
+        val reopened = AppStorage.open(privateDir.absolutePath, old)
+        assertEquals("after", reopened.state().getJSONObject("settings").getString("test"))
+        assertEquals(original, File(old, "state.json").readText())
+        assertTrue(File(old, "state.lock").isDirectory)
+        reopened.close()
+    }
+
+    @Test
     fun `writes and reads state through a transaction`() {
         val root = tempRoot()
         AppStorage.open(root.absolutePath).use { storage ->

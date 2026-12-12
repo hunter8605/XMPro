@@ -118,7 +118,7 @@ class AppStorage private constructor(
          * @throws StorageException when the directory is shared, the state file
          * is corrupt, or a previous write never completed.
          */
-        fun open(absoluteDirectory: String): AppStorage {
+        fun open(absoluteDirectory: String, previous: File? = null): AppStorage {
             val folder = File(absoluteDirectory)
             if (!folder.isAbsolute) throw StorageException("directory", "请选择绝对路径的资料目录")
             folder.mkdirs()
@@ -142,16 +142,21 @@ class AppStorage private constructor(
                 } ?: throw StorageException("locked", "数据目录已被另一实例使用")
 
                 val stateFile = File(canonical, "state.json")
+                val legacy = previous?.let { File(it, "state.json") }
+                    ?.takeIf { !stateFile.exists() && it.isFile && it.canRead() }
                 val state = when {
                     stateFile.isFile -> readState(stateFile)
                     File(canonical, "state.backup").isFile -> throw StorageException(
                         "recovery_required",
                         "资料提交未完成，请保留资料目录并恢复备份",
                     )
+                    legacy != null -> readState(legacy)
                     else -> defaultState()
                 }
                 sweepSessionDirectories(canonical)
-                return AppStorage(canonical, channel, lock, state)
+                return AppStorage(canonical, channel, lock, state).also { opened ->
+                    if (legacy != null) opened.transaction { /* commit validated settings atomically */ }
+                }
             } catch (error: Exception) {
                 runCatching { channel?.close() }
                 synchronized(OPEN_DIRECTORIES) { OPEN_DIRECTORIES.remove(key) }

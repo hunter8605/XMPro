@@ -33,9 +33,15 @@ class AppContainer(context: Context) {
         )
     }
 
-    val store: AppStorage = AppStorage.open(
-        File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "xmpro").absolutePath,
-    )
+    // An emulator or restored device may leave external files owned by an old installation.
+    // Never take its lock or import data belonging to another Android UID.
+    private val external = appContext.getExternalFilesDir(null)
+    private val previous = external?.let { File(it, "xmpro") }?.takeIf { folder ->
+        folder.isDirectory && runCatching {
+            android.system.Os.stat(folder.absolutePath).st_uid == android.os.Process.myUid()
+        }.getOrDefault(false)
+    }
+    val store = AppStorage.open(File(appContext.filesDir, "xmpro").absolutePath, previous)
 
     val credentials = SecureCredentials(appContext)
 
@@ -74,7 +80,10 @@ class AppContainer(context: Context) {
     val downloads: teikengstudio.xmpro.download.DownloadManager = teikengstudio.xmpro.download.DownloadManager(
         context = appContext,
         store = store,
-        directory = { File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "xmpro/audio") },
+        directory = {
+            if (previous != null) File(previous, "audio")
+            else File(external ?: appContext.filesDir, "xmpro-audio")
+        },
         resolve = { track, quality -> client(activeAccount).resolve(track.number, quality) },
         quality = { playbackQuality() },
     )
