@@ -7,9 +7,9 @@ class SpeedTest {
 
     @Test
     fun `stores values snapped to the slider step`() {
-        assertEquals(0.55f, normalizeSpeed(0.53f))
+        assertEquals(0.53f, normalizeSpeed(0.53f))
         assertEquals(0.55f, normalizeSpeed(0.55f))
-        assertEquals(1.35f, normalizeSpeed(1.34f))
+        assertEquals(1.34f, normalizeSpeed(1.344f))
     }
 
     @Test

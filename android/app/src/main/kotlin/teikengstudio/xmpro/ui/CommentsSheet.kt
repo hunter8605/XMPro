@@ -56,6 +56,11 @@ fun CommentsSheet(
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
+    scope: String = "track",
+    canSwitchScope: Boolean = false,
+    onSelectScope: (String) -> Unit = {},
+    hot: Boolean = true,
+    onSelectHot: (Boolean) -> Unit = {},
 ) {
     val state = rememberLazyListState()
 
@@ -71,12 +76,14 @@ fun CommentsSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
+        val isAlbum = scope == "album"
+        val heading = if (isAlbum) "全书评论" else "评论"
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (total > 0) "评论 · $total 条" else "评论",
+                if (total > 0) "$heading · $total 条" else heading,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -87,6 +94,46 @@ fun CommentsSheet(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        if (canSwitchScope || isAlbum) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (canSwitchScope) {
+                    PillChip(
+                        selected = !isAlbum,
+                        label = "本集",
+                        compact = true,
+                        onClick = { onSelectScope("track") },
+                    )
+                    PillChip(
+                        selected = isAlbum,
+                        label = "全书",
+                        compact = true,
+                        onClick = { onSelectScope("album") },
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (isAlbum) {
+                    PillChip(
+                        selected = hot,
+                        label = "热门",
+                        compact = true,
+                        onClick = { onSelectHot(true) },
+                    )
+                    PillChip(
+                        selected = !hot,
+                        label = "最新",
+                        compact = true,
+                        onClick = { onSelectHot(false) },
+                    )
+                }
             }
         }
 
@@ -295,12 +342,18 @@ fun SpeedSheet(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
+                androidx.compose.material3.TextButton(
+                    enabled = speed > MIN_SPEED, onClick = { onChange(speed - SPEED_STEP) },
+                ) { Text("-0.01") }
                 Text(
                     speedLabel(speed),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
                 )
+                androidx.compose.material3.TextButton(
+                    enabled = speed < MAX_SPEED, onClick = { onChange(speed + SPEED_STEP) },
+                ) { Text("+0.01") }
             }
             androidx.compose.material3.Slider(
                 value = speed,

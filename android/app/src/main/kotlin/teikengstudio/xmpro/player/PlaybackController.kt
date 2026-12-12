@@ -17,10 +17,27 @@ import kotlinx.coroutines.flow.update
 data class PlaybackUi(
     val title: String? = null,
     val playing: Boolean = false,
+    val buffering: Boolean = false,
+    val audioInfo: String = "",
     val positionMs: Long = 0,
     val durationMs: Long = 0,
 ) {
     val active: Boolean get() = title != null
+}
+
+internal fun audioLabel(mime: String?, rate: Int, channels: Int, bitrate: Int): String {
+    val codec = when (mime) {
+        "audio/mp4a-latm" -> "AAC"
+        "audio/mpeg" -> "MP3"
+        "audio/raw" -> "PCM"
+        else -> mime?.substringAfter('/')?.uppercase()
+    }
+    return listOfNotNull(
+        codec,
+        rate.takeIf { it > 0 }?.let { "${it / 1000.0} kHz" },
+        channels.takeIf { it > 0 }?.let { "$it 声道" },
+        bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" },
+    ).joinToString(" · ")
 }
 
 /** A queued Media3 item became current without a second network resolution. */
@@ -114,10 +131,15 @@ class PlaybackController(private val context: Context) {
             observedMediaId = mediaId ?: observedMediaId
             observedPositionMs = player.currentPosition.coerceAtLeast(0)
             observedDurationMs = duration
+            val group = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+            val format = group?.let { (0 until it.length).firstOrNull(it::isTrackSelected)?.let(it::getTrackFormat) }
+            val info = format?.let { audioLabel(it.sampleMimeType, it.sampleRate, it.channelCount, it.bitrate) }.orEmpty()
             _state.update {
                 it.copy(
                     title = player.currentMediaItem?.mediaMetadata?.title?.toString() ?: it.title,
                     playing = player.isPlaying,
+                    buffering = player.playbackState == Player.STATE_BUFFERING,
+                    audioInfo = info,
                     positionMs = observedPositionMs,
                     durationMs = duration,
                 )
@@ -127,7 +149,13 @@ class PlaybackController(private val context: Context) {
 
     /** Connects once; safe to call from every Activity start. */
     fun connect() {
-        if (controller != null) return
+        val existing = controller
+        if (existing != null && existing.isConnected) return
+        if (existing != null) {
+            existing.removeListener(listener)
+            runCatching { existing.release() }
+            controller = null
+        }
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener({
@@ -184,7 +212,8 @@ class PlaybackController(private val context: Context) {
             _state.update {
                 it.copy(
                     title = title,
-                    playing = true,
+                    playing = media.isPlaying,
+                    buffering = !media.isPlaying, audioInfo = "",
                     positionMs = startPositionMs.coerceAtLeast(0),
                     durationMs = 0,
                 )
@@ -267,6 +296,11 @@ class PlaybackController(private val context: Context) {
      * at STATE_ENDED, which made the button look broken right after an episode
      * ran out.
      */
+    /** False until the service is told to load something. */
+    fun hasMedia(): Boolean = (controller?.mediaItemCount ?: 0) > 0
+
+    fun pause() = withController { it.pause() }
+
     fun toggle() = withController { media ->
         if (media.isPlaying) {
             media.pause()
@@ -301,7 +335,7 @@ class PlaybackController(private val context: Context) {
 
     private inline fun withController(crossinline action: (MediaController) -> Unit) {
         val existing = controller
-        if (existing != null) {
+        if (existing != null && existing.isConnected) {
             action(existing)
             return
         }

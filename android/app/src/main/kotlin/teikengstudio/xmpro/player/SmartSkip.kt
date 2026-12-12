@@ -33,10 +33,16 @@ object SmartSkip {
     @Volatile
     private var mode = MODE_SMART
 
+    @Volatile
+    private var forceSilenceSkip = false
+
     fun renderersFactory(context: Context): DefaultRenderersFactory {
-        val silence = SilenceSkippingAudioProcessor(MIN_SILENCE_US, MAX_KEEP_US, 0x200.toShort())
+        val silence = SilenceSkippingAudioProcessor(
+            MIN_SILENCE_US, MAX_KEEP_US.toFloat() / MIN_SILENCE_US.toFloat(),
+            MIN_SILENCE_US, 0, 0x200.toShort(),
+        )
         processor = silence
-        silence.setEnabled(enabled && mode == MODE_SMART)
+        silence.setEnabled(shouldSkipSilence())
         return object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
                 context: Context,
@@ -45,7 +51,7 @@ object SmartSkip {
             ): AudioSink = DefaultAudioSink.Builder(context)
                 .setAudioProcessorChain(
                     DefaultAudioSink.DefaultAudioProcessorChain(
-                        emptyArray<androidx.media3.common.audio.AudioProcessor>(),
+                        arrayOf<androidx.media3.common.audio.AudioProcessor>(EffectBus.dsp),
                         silence,
                         androidx.media3.common.audio.SonicAudioProcessor(),
                     ),
@@ -59,13 +65,21 @@ object SmartSkip {
     /** Applies the current settings; safe to call at any time. */
     fun setEnabled(on: Boolean) {
         enabled = on
-        processor?.setEnabled(on && mode == MODE_SMART)
+        processor?.setEnabled(shouldSkipSilence())
     }
 
     fun setMode(next: String) {
         mode = if (next == MODE_MANUAL) MODE_MANUAL else MODE_SMART
-        processor?.setEnabled(enabled && mode == MODE_SMART)
+        processor?.setEnabled(shouldSkipSilence())
     }
+
+    /** Used by the "快节奏" sound effect preset to engage silence trimming independently. */
+    fun setForceSilenceSkip(on: Boolean) {
+        forceSilenceSkip = on
+        processor?.setEnabled(shouldSkipSilence())
+    }
+
+    private fun shouldSkipSilence(): Boolean = forceSilenceSkip || (enabled && mode == MODE_SMART)
 
     val isSmartActive: Boolean get() = enabled && mode == MODE_SMART
 }

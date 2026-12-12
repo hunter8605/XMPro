@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.FileDownload
@@ -75,6 +76,7 @@ fun AlbumScreen(
     onSubscribe: (String, Boolean) -> Unit,
     onSelectRange: (Int?, Int?) -> Unit,
     onDownload: (List<Track>) -> Unit = {},
+    onOpenComments: (String) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -113,6 +115,20 @@ fun AlbumScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (album != null) {
+                TextButton(
+                    onClick = { onOpenComments(album.id) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.ChatBubbleOutline,
+                        contentDescription = "全书评论",
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("书评", style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
 
         if (state.albumLoading) {

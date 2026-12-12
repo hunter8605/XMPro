@@ -1,5 +1,7 @@
 package teikengstudio.xmpro.model
 
+private val localId = Regex("local:[0-9a-f]{64}")
+
 /** Minimal track view; artwork/metadata caching arrives with the catalogue port. */
 class Track(
     rawId: String,
@@ -16,10 +18,10 @@ class Track(
     val intro: String = "",
     val raw: Map<String, Any?> = emptyMap(),
 ) {
-    /** Canonical `xmly:<id>` form used by storage and the ledger. */
-    val id: String = "xmly:${xmlyIdentifier(rawId)}"
-    val albumKey: String = if (albumId.isEmpty()) "" else xmlyIdentifier(albumId)
-    val number: String get() = id.substringAfter(':')
+    val isLocal: Boolean = localId.matches(rawId)
+    val id: String = if (isLocal) rawId else "xmly:${xmlyIdentifier(rawId)}"
+    val albumKey: String = if (isLocal || albumId.isEmpty()) "" else xmlyIdentifier(albumId)
+    val number: String get() = if (isLocal) id else id.substringAfter(':')
 
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "id" to id,

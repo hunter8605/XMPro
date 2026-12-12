@@ -1,26 +1,37 @@
 package teikengstudio.xmpro.player
 
-import android.media.audiofx.AudioEffect
-import android.media.audiofx.BassBoost
-import android.media.audiofx.Equalizer
-import android.media.audiofx.LoudnessEnhancer
-import android.media.audiofx.Virtualizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Sound presets offered in the player settings.
+ * Sound presets modeled after Ximalaya's full official HiSound lineup.
  *
- * The ids are persisted, so they must stay stable; the labels are what the user
- * reads and can change freely.
+ * Existing ids (`off`, `vocal`, `bass`, `surround`, `cinema`, `vinyl`, `loudness`)
+ * remain stable for persisted settings compatibility.
  */
-enum class EffectPreset(val id: String, val label: String) {
-    Off("off", "关闭"),
-    Vocal("vocal", "人声增强"),
-    Bass("bass", "重低音"),
-    Surround("surround", "3D 环绕"),
-    Loudness("loudness", "音量均衡"),
+enum class EffectPreset(val id: String, val label: String, val subtitle: String) {
+    Off("off", "关闭", "原声直出，不做额外音效处理"),
+    Sleep("sleep", "助眠音效", "柔和低频与暖色滤波，睡前听书更放松"),
+    Cinema("cinema", "剧院混响", "提升空间感，让声音更空灵、立体"),
+    Denoise("denoise", "智能降噪", "在保护人声前提下，压低底噪与嘶声"),
+    Valley("valley", "山谷混响", "空旷开阔、深远悠长的山谷回响"),
+    Surround("surround", "环绕立体声", "拓宽立体声宽度与纵深，享受沉浸感"),
+    Vocal("vocal", "清澈人声", "人声更突出明亮，感染力十足"),
+    FastPace("fast_pace", "快节奏", "智能去除音频中的停顿静音，节奏更紧凑"),
+    Restore("restore", "智能修复", "谐波激励补全丢失高频，增强音质通透度"),
+    Live("live", "现场环绕", "基于空间环境模拟技术，体验临场音效"),
+    Loudness("loudness", "音量均衡", "实时平衡一段声音中的音量高低"),
+    PureVocal("pure_vocal", "人声独享", "压低背景音乐与侧声道噪音，还原纯人声"),
+    Bass("bass", "超重低音", "更浑厚深沉、富有弹性的低音下潜"),
+    Suspense("suspense", "恐怖悬疑", "深沉低频与冷峻回响，营造惊悚氛围"),
+    Lyrical("lyrical", "深沉抒情", "模拟安静空间，感受克制温暖的人文倾诉"),
+    AlphaWave("alpha_wave", "α脑波", "10Hz 双耳节拍轻柔助眠，建议佩戴耳机使用"),
+    Gallery("gallery", "艺术馆", "清亮开阔的展厅声场，层次分明"),
+    Cafe("cafe", "咖啡馆", "置身慵懒温暖的咖啡馆，放松听故事"),
+    Library("library", "图书馆", "安静克制的近耳人声，让听书更专注"),
+    Vinyl("vinyl", "黑胶", "模拟复古黑胶播放，暖声与细微质感"),
+    Tape("tape", "磁带", "经典磁带中频染色与轻柔磁头气息"),
     ;
 
     companion object {
@@ -32,109 +43,34 @@ enum class EffectPreset(val id: String, val label: String) {
 data class EffectState(val preset: EffectPreset = EffectPreset.Off, val strength: Int = 50)
 
 /**
- * Settings bridge.
- *
- * The player lives in [PlaybackService] and owns the audio session, while the
- * choices are made in the UI; this object is the only thing they share, which
- * keeps the service free of storage access.
+ * Settings bridge between the UI and the software DSP processor in [PlaybackService].
  */
 object EffectBus {
     private val _state = MutableStateFlow(EffectState())
     val state: StateFlow<EffectState> = _state.asStateFlow()
 
+    /** Shared PCM DSP processor wired into Media3's AudioSink. */
+    val dsp: HiSoundAudioProcessor = HiSoundAudioProcessor()
+
     fun publish(preset: EffectPreset, strength: Int) {
-        _state.value = EffectState(preset, strength.coerceIn(0, 100))
+        val next = EffectState(preset, strength.coerceIn(0, 100))
+        _state.value = next
+        dsp.updateState(next)
+        SmartSkip.setForceSilenceSkip(preset == EffectPreset.FastPace && next.strength > 0)
     }
 }
 
 /**
- * Applies [EffectState] to the running audio session.
- *
- * Every effect is optional at the platform level: a device may ship without a
- * virtualizer or refuse an equalizer on a given session. Those cases are simply
- * skipped, so the setting never breaks playback.
+ * Applies [EffectState] to the software DSP processor.
  */
 class AudioEffects {
-
-    private val active = mutableListOf<AudioEffect>()
-
-    /** Applies [state] to [sessionId]; a session id of 0 tears the chain down. */
-    fun apply(sessionId: Int, state: EffectState) {
-        release()
-        if (sessionId <= 0) return
-        if (state.preset == EffectPreset.Off) return
-        val level = state.strength.coerceIn(0, 100) / 100f
-        runCatching {
-            when (state.preset) {
-                EffectPreset.Vocal -> equalizer(sessionId) { frequency ->
-                    // Trim the rumble, lift the presence range.
-                    when {
-                        frequency < 250 -> -6 * level
-                        frequency in 250..800 -> -2 * level
-                        frequency in 800..4000 -> 6 * level
-                        else -> 3 * level
-                    }
-                }
-
-                EffectPreset.Bass -> {
-                    equalizer(sessionId) { frequency ->
-                        when {
-                            frequency < 120 -> 9 * level
-                            frequency < 300 -> 4 * level
-                            frequency > 4000 -> -3 * level
-                            else -> 0f
-                        }
-                    }
-                    val boost = BassBoost(0, sessionId).apply {
-                        enabled = true
-                        setStrength((level * 800).toInt().toShort())
-                    }
-                    active += boost
-                }
-
-                EffectPreset.Surround -> {
-                    val virtualizer = Virtualizer(0, sessionId).apply {
-                        enabled = true
-                        setStrength((level * 1000).toInt().toShort())
-                    }
-                    active += virtualizer
-                }
-
-                EffectPreset.Loudness -> {
-                    val enhancer = LoudnessEnhancer(sessionId).apply {
-                        enabled = true
-                        setTargetGain((level * 600).toInt())
-                    }
-                    active += enhancer
-                }
-
-                EffectPreset.Off -> Unit
-            }
-        }
+    fun apply(@Suppress("UNUSED_PARAMETER") sessionId: Int, state: EffectState) {
+        EffectBus.dsp.updateState(state)
+        SmartSkip.setForceSilenceSkip(state.preset == EffectPreset.FastPace && state.strength > 0)
     }
 
     fun release() {
-        for (effect in active) runCatching { effect.enabled = false }
-        for (effect in active) runCatching { effect.release() }
-        active.clear()
-    }
-
-    /** Builds an equalizer whose band gains come from [gainFor] (dB at [gainFor]'s Hz). */
-    private fun equalizer(sessionId: Int, gainFor: (Int) -> Float) {
-        val eq = Equalizer(0, sessionId)
-        active += eq
-        eq.enabled = true
-        val range = runCatching { eq.bandLevelRange }.getOrNull()
-        for (index in 0 until eq.numberOfBands) {
-            val band = index.toShort()
-            val frequency = runCatching { eq.getCenterFreq(band) / 1000 }.getOrDefault(0)
-            if (frequency <= 0) continue
-            // Band levels are millibels, so dB has to be scaled by a hundred.
-            var millibels = (gainFor(frequency) * 100).toInt().toShort()
-            if (range != null) {
-                millibels = millibels.coerceIn(range[0], range[1])
-            }
-            runCatching { eq.setBandLevel(band, millibels) }
-        }
+        EffectBus.dsp.updateState(EffectState(EffectPreset.Off, 0))
+        SmartSkip.setForceSilenceSkip(false)
     }
 }

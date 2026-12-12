@@ -144,6 +144,11 @@ class XmlyHttp(
         headers = headers,
     )
 
+    /** Drops idle/stale sockets (e.g. after network switch or returning from background). */
+    fun resetConnections() {
+        runCatching { client.connectionPool.evictAll() }
+    }
+
     private fun execute(
         method: String,
         origin: String,
@@ -160,7 +165,6 @@ class XmlyHttp(
         if (signed && credentials == null) {
             throw XmlyException("login_required", "签名请求需要登录", definitive = true)
         }
-        var waitTotal = Duration.ZERO
         for (attempt in 0 until MAX_ATTEMPTS) {
             awaitCooldown(origin)
             try {
@@ -180,17 +184,18 @@ class XmlyHttp(
                     )
                 }
             } catch (io: IOException) {
+                // Evict stale sockets before retrying so a half-open connection
+                // after Wi-Fi/cellular switch does not poison subsequent attempts.
+                resetConnections()
                 if (!readOnly || attempt == MAX_ATTEMPTS - 1) {
                     throw XmlyException(
                         if (readOnly) "network" else "uncertain",
-                        if (readOnly) "请求失败或超时" else "请求结果未知，请核对后重试",
+                        if (readOnly) "网络连接超时或中断，请重试" else "请求结果未知，请核对后重试",
                     )
                 }
             }
-            val backoff = Duration.ofSeconds(1L shl attempt)
-            val cooldown = cooldowns[origin]?.let { Duration.between(clock(), it) }
-            waitTotal = if (cooldown != null && cooldown > backoff) cooldown else backoff
-            sleep(waitTotal)
+            val backoff = Duration.ofMillis(if (attempt == 0) 500L else 1500L)
+            sleep(backoff)
         }
         throw XmlyException("network", "请求失败")
     }
@@ -261,12 +266,13 @@ class XmlyHttp(
     ): JSONObject {
         val status = outcome.status
         if (status == 429) {
-            val wait = retryAfterHeader ?: Duration.ofSeconds(30)
+            val wait = (retryAfterHeader ?: Duration.ofSeconds(15))
+                .coerceAtMost(Duration.ofSeconds(30))
             cooldowns[origin] = clock().plus(wait)
             throw XmlyException(
                 "rate_limited",
                 "请求过于频繁，请稍后重试",
-                retryAfter = wait,
+                retryAfter = retryAfterHeader ?: wait,
                 definitive = true,
             )
         }
@@ -343,7 +349,20 @@ class XmlyHttp(
     private fun awaitCooldown(origin: String) {
         val until = cooldowns[origin] ?: return
         val remaining = Duration.between(clock(), until)
-        if (!remaining.isNegative && !remaining.isZero) sleep(remaining)
+        if (remaining.isNegative || remaining.isZero) {
+            cooldowns.remove(origin, until)
+            return
+        }
+        // Fail fast instead of silently freezing UI actions for 15-30 seconds.
+        if (remaining.seconds > 2) {
+            throw XmlyException(
+                "rate_limited",
+                "请求过于频繁，请 ${remaining.seconds} 秒后重试",
+                retryAfter = remaining,
+                definitive = true,
+            )
+        }
+        sleep(remaining)
     }
 
     private fun sleep(duration: Duration) {
@@ -361,15 +380,17 @@ class XmlyHttp(
     companion object {
         const val SEARCH_ORIGIN = "https://www.ximalaya.com"
         const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-        private const val MAX_ATTEMPTS = 5
+        private const val MAX_ATTEMPTS = 3
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .retryOnConnectionFailure(false)
+            .retryOnConnectionFailure(true)
             .followRedirects(false)
             .followSslRedirects(false)
-            .connectTimeout(Duration.ofSeconds(10))
-            .readTimeout(Duration.ofSeconds(25))
-            .writeTimeout(Duration.ofSeconds(25))
+            .connectTimeout(Duration.ofSeconds(8))
+            .readTimeout(Duration.ofSeconds(12))
+            .writeTimeout(Duration.ofSeconds(12))
+            .callTimeout(Duration.ofSeconds(15))
+            .pingInterval(Duration.ofSeconds(30))
             .build()
 
         /** Parses a Retry-After header value as seconds or an HTTP date. */

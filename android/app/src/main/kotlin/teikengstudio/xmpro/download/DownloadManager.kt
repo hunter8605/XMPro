@@ -83,29 +83,51 @@ class DownloadManager(
         start()
     }
 
-    fun pause(id: String) {
-        val task = _tasks.value.firstOrNull { it.id == id } ?: return
-        if (task.state == DownloadState.DONE) return
-        if (current != null && task.state == DownloadState.RUNNING) {
-            // The loop stops after the current write and re-reads the state.
-            current?.cancel()
+    fun pause(id: String) = pause(listOf(id))
+
+    /** Pauses every unfinished task in [ids]; one write for a whole book. */
+    fun pause(ids: Collection<String>) {
+        val targets = ids.toSet()
+        val hits = _tasks.value.filter { it.id in targets && it.state != DownloadState.DONE }
+        if (hits.isEmpty()) return
+        val running = hits.any { it.state == DownloadState.RUNNING }
+        _tasks.update { list ->
+            list.map {
+                if (it.id in targets && it.state != DownloadState.DONE) it.copy(state = DownloadState.PAUSED) else it
+            }
         }
-        update(id) { it.copy(state = DownloadState.PAUSED) }
+        // The loop stops after the current write and re-reads the state.
+        if (running) current?.cancel()
+        persist()
     }
 
-    fun resume(id: String) {
-        val task = _tasks.value.firstOrNull { it.id == id } ?: return
-        if (task.state == DownloadState.DONE || task.state == DownloadState.RUNNING) return
-        update(id) { it.copy(state = DownloadState.QUEUED, error = null) }
+    fun resume(id: String) = resume(listOf(id))
+
+    /** Requeues every paused or failed task in [ids]. */
+    fun resume(ids: Collection<String>) {
+        val targets = ids.toSet()
+        val waiting = setOf(DownloadState.PAUSED, DownloadState.FAILED, DownloadState.QUEUED)
+        if (_tasks.value.none { it.id in targets && it.state in waiting }) return
+        _tasks.update { list ->
+            list.map {
+                if (it.id in targets && it.state in waiting) it.copy(state = DownloadState.QUEUED, error = null) else it
+            }
+        }
+        persist()
         start()
     }
 
     /** Removes the row and its file; the queue moves on. */
-    fun remove(id: String) {
-        val task = _tasks.value.firstOrNull { it.id == id } ?: return
-        if (task.state == DownloadState.RUNNING) current?.cancel()
-        runCatching { File(task.path).delete() }
-        _tasks.update { list -> list.filterNot { it.id == id } }
+    fun remove(id: String) = remove(listOf(id))
+
+    /** Removes every task in [ids] together with its file. */
+    fun remove(ids: Collection<String>) {
+        val targets = ids.toSet()
+        val gone = _tasks.value.filter { it.id in targets }
+        if (gone.isEmpty()) return
+        if (gone.any { it.state == DownloadState.RUNNING }) current?.cancel()
+        gone.forEach { runCatching { File(it.path).delete() } }
+        _tasks.update { list -> list.filterNot { it.id in targets } }
         persist()
     }
 
@@ -275,6 +297,13 @@ class DownloadManager(
         val array = store.state().optJSONArray("downloads") ?: return emptyList()
         return (0 until array.length()).mapNotNull { index ->
             array.optJSONObject(index)?.let(DownloadTask::fromJson)
+        }.map {
+            // A fresh process runs nothing, so stale running or queued rows become paused.
+            if (it.state == DownloadState.RUNNING || it.state == DownloadState.QUEUED) {
+                it.copy(state = DownloadState.PAUSED)
+            } else {
+                it
+            }
         }
     }
 

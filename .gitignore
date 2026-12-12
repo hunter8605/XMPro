@@ -25,3 +25,4 @@ Thumbs.db
 Temp/
 android/.kotlin/
 android/*.xml
+android/keystore.properties

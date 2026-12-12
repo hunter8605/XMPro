@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,22 +7,37 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// Release builds must be signed with the project keystore; debug signing is
-// never reused for a release APK.
-val signingValues = mapOf(
-    "storeFile" to System.getenv("ANDROID_KEYSTORE_PATH"),
-    "storePassword" to System.getenv("ANDROID_KEYSTORE_PASSWORD"),
-    "keyAlias" to System.getenv("ANDROID_KEY_ALIAS"),
-    "keyPassword" to System.getenv("ANDROID_KEY_PASSWORD"),
-)
-val releaseRequested = gradle.startParameter.taskNames.any {
-    it.contains("release", ignoreCase = true)
+// Every APK — debug or release — is signed with the project keystore and uses
+// the same applicationId. A build signed with any other key cannot upgrade an
+// installed copy: Android treats it as a different app, so testing a build and
+// then shipping the release left two icons and lost data. Credentials come from
+// the environment (CI) or android/keystore.properties (local, not committed).
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
 }
-if (releaseRequested) {
+
+fun signingValue(name: String): String? =
+    System.getenv(name)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+
+val signingValues = mapOf(
+    "storeFile" to signingValue("ANDROID_KEYSTORE_PATH"),
+    "storePassword" to signingValue("ANDROID_KEYSTORE_PASSWORD"),
+    "keyAlias" to signingValue("ANDROID_KEY_ALIAS"),
+    "keyPassword" to signingValue("ANDROID_KEY_PASSWORD"),
+)
+val apkRequested = gradle.startParameter.taskNames.any { name ->
+    val lowered = name.lowercase()
+    lowered.contains("assemble") || lowered.contains("bundle") || lowered.contains("install")
+}
+if (apkRequested) {
     require(signingValues.values.all { !it.isNullOrBlank() }) {
-        "Release signing requires ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD; debug signing is never used for release."
+        "Every APK must be signed with the project keystore, otherwise it cannot upgrade an installed copy. " +
+            "Provide ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, " +
+            "or put them in android/keystore.properties."
     }
-    require(file(signingValues.getValue("storeFile")!!).isFile) { "Release keystore does not exist" }
+    require(file(signingValues.getValue("storeFile")!!).isFile) { "Signing keystore does not exist" }
 }
 
 android {
@@ -31,8 +48,8 @@ android {
         applicationId = "teikengstudio.xmpro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.1.21"
+        versionCode = 28
+        versionName = "0.1.26"
         ndk { abiFilters += listOf("arm64-v8a") }
         resourceConfigurations += listOf("zh", "en")
     }
@@ -52,7 +69,7 @@ android {
 
     signingConfigs {
         if (signingValues.values.all { !it.isNullOrBlank() }) {
-            create("release") {
+            create("project") {
                 storeFile = file(signingValues.getValue("storeFile")!!)
                 storePassword = signingValues.getValue("storePassword")
                 keyAlias = signingValues.getValue("keyAlias")
@@ -63,12 +80,14 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
+            // Same id and same key as release: installing a debug build upgrades
+            // an installed copy in place instead of adding a second app.
+            signingConfig = signingConfigs.findByName("project")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.findByName("release")
+            signingConfig = signingConfigs.findByName("project")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

@@ -47,6 +47,7 @@ class XmlyClientTest {
     @Test
     fun `album parses tracks and keeps official order`() {
         server.enqueue(MockResponse().setBody(albumPage()))
+        server.enqueue(MockResponse().setBody("""{"ret":0,"data":{"albumId":998}}"""))
         val page = client().album("998", pageSize = 3)
         assertEquals(998, page.album.id.toInt())
         assertEquals("测试专辑", page.album.title)
@@ -102,6 +103,7 @@ class XmlyClientTest {
             {"trackId":103,"orderNum":5,"albumId":998}
         ]"""
         server.enqueue(MockResponse().setBody(albumPage(total = 3, pageSize = 3, list = list)))
+        server.enqueue(MockResponse().setBody("""{"ret":0,"data":{"albumId":998}}"""))
         val page = client().album("998", pageSize = 3)
         assertEquals(listOf("101", "102", "103"), page.tracks.map { it.number })
         assertEquals(listOf(1, 2, 3), page.tracks.map { it.raw["officialPosition"] })

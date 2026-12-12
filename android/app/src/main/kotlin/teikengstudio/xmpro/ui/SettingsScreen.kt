@@ -3,11 +3,29 @@ package teikengstudio.xmpro.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -22,10 +40,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,6 +66,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
@@ -51,6 +74,7 @@ import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -75,7 +99,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -207,6 +238,7 @@ fun UpdatePromptDialog(
  * "我的" tab: the personal summary on top, then one page per topic. Every page
  * keeps the same rounded card grouping so the whole tab reads as one surface.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: UiState,
@@ -231,6 +263,7 @@ fun SettingsScreen(
     onEffect: (String) -> Unit = {},
     onEffectStrength: (Int) -> Unit = {},
     onSkipTrim: (Boolean, Int, Int, String) -> Unit,
+    onDanmakuEnabled: (Boolean) -> Unit = {},
     onCheckUpdate: () -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
     onInstallUpdate: () -> Unit = {},
@@ -244,7 +277,12 @@ fun SettingsScreen(
     onPauseDownload: (String) -> Unit = {},
     onResumeDownload: (String) -> Unit = {},
     onRemoveDownload: (String) -> Unit = {},
+    onPauseDownloads: (List<String>) -> Unit = {},
+    onResumeDownloads: (List<String>) -> Unit = {},
+    onRemoveDownloads: (List<String>) -> Unit = {},
     onClearDownloads: () -> Unit = {},
+    onImportAudio: (List<android.net.Uri>) -> Unit = {},
+    onRemoveLocal: (teikengstudio.xmpro.model.Track) -> Unit = {},
     onPlayDownload: (teikengstudio.xmpro.model.Track) -> Unit = {},
     onCloseSocial: () -> Unit,
     onOpenUser: (String) -> Unit,
@@ -256,6 +294,7 @@ fun SettingsScreen(
     var page by remember { mutableStateOf(SettingsPage.Root) }
     var showCookie by remember { mutableStateOf(false) }
     var showSms by remember { mutableStateOf(false) }
+    var showEffectSheet by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<String?>(null) }
     val current = state.accounts.firstOrNull { it.active }
         ?: state.accounts.firstOrNull { it.primary }
@@ -263,270 +302,380 @@ fun SettingsScreen(
 
     BackHandler(enabled = page != SettingsPage.Root) { page = SettingsPage.Root }
 
-    Column(Modifier.fillMaxSize()) {
-        when (page) {
-            SettingsPage.Root -> SettingsRoot(
-                state = state,
-                current = current,
-                themeMode = themeMode,
-                bottomInset = bottomInset,
-                onNavigate = { page = it },
-                onQueryQuota = onQueryQuota,
-                onClaimOnce = onClaimOnce,
-                onAutoClaim = onAutoClaim,
-                onSwitchAccount = onSwitchAccount,
-                onCopyCookie = onCopyCookie,
-                onOpenSocial = onOpenSocial,
-            )
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    val isOled = isDark && oledBlack
+    val topGlowPrimary = scheme.primaryContainer.copy(
+        alpha = when {
+            isOled -> 0.10f
+            isDark -> 0.20f
+            else -> 0.34f
+        },
+    )
+    val topGlowTertiary = scheme.tertiaryContainer.copy(
+        alpha = when {
+            isOled -> 0.05f
+            isDark -> 0.12f
+            else -> 0.22f
+        },
+    )
 
-            SettingsPage.Account -> {
-                PageHeader("账号与听时", onBack = { page = SettingsPage.Root })
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp),
-                ) {
-                    AccountContent(
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(scheme.surface)
+            .drawBehind {
+                // Soft ambient radial glow behind translucent glass surfaces so
+                // cards read as frosted material rather than flat grey blocks.
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(topGlowPrimary, Color.Transparent),
+                        center = Offset(size.width * 0.18f, size.height * 0.04f),
+                        radius = size.width * 0.95f,
+                    ),
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(topGlowTertiary, Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.14f),
+                        radius = size.width * 0.78f,
+                    ),
+                )
+            },
+    ) {
+        AnimatedContent(
+            targetState = page,
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+            transitionSpec = {
+                val enteringSubpage = targetState != SettingsPage.Root
+                if (enteringSubpage) {
+                    (slideInHorizontally(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        initialOffsetX = { it / 4 },
+                    ) + fadeIn(tween(220))) togetherWith (
+                        slideOutHorizontally(
+                            animationSpec = tween(200),
+                            targetOffsetX = { -it / 10 },
+                        ) + fadeOut(tween(150)) + scaleOut(
+                            targetScale = 0.97f,
+                            animationSpec = tween(200),
+                        )
+                        )
+                } else {
+                    (slideInHorizontally(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        initialOffsetX = { -it / 8 },
+                    ) + fadeIn(tween(220)) + scaleIn(
+                        initialScale = 0.97f,
+                        animationSpec = tween(220),
+                    )) togetherWith (
+                        slideOutHorizontally(
+                            animationSpec = tween(190),
+                            targetOffsetX = { it / 4 },
+                        ) + fadeOut(tween(140))
+                        )
+                }
+            },
+            label = "settingsPageTransition",
+        ) { activePage ->
+            Column(Modifier.fillMaxSize()) {
+                when (activePage) {
+                    SettingsPage.Root -> SettingsRoot(
                         state = state,
                         current = current,
-                        onSignOut = onSignOut,
-                        onSetPrimary = onSetPrimary,
+                        themeMode = themeMode,
+                        bottomInset = bottomInset,
+                        onNavigate = { page = it },
+                        onQueryQuota = onQueryQuota,
+                        onClaimOnce = onClaimOnce,
+                        onAutoClaim = onAutoClaim,
                         onSwitchAccount = onSwitchAccount,
                         onCopyCookie = onCopyCookie,
-                        onRemoveAccount = onRemoveAccount,
-                        onQueryQuota = onQueryQuota,
-                        onResumeRewards = onResumeRewards,
-                        onAutoClaim = onAutoClaim,
-                        onSyncProfile = onSyncProfile,
-                        onRename = { renameTarget = it },
+                        onOpenSocial = onOpenSocial,
                         onAddCookie = { showCookie = true },
                         onAddSms = { showSms = true },
                     )
-                    Spacer(Modifier.height(bottomInset))
-                }
-            }
 
-            SettingsPage.Playback -> {
-                PageHeader("播放设置", onBack = { page = SettingsPage.Root })
-                val smart = state.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp),
-                ) {
-                    SettingsGroup {
-                        GroupTitle("音质")
-                        ChoiceRow(
-                            options = listOf(
-                                "auto" to "自动",
-                                "m4a_128" to "高清",
-                                "m4a_64" to "标准",
-                                "mp3_64" to "省流",
-                                "mp3_32" to "流畅",
-                            ),
-                            selected = state.quality,
-                            onSelect = onQuality,
-                        )
-                        Text(
-                            "高清优先使用 AAC 128k；会员/听时权限不足时回落到可用码率。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
+                    SettingsPage.Account -> {
+                        PageHeader("账号与听时", onBack = { page = SettingsPage.Root })
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp),
+                        ) {
+                            AccountContent(
+                                state = state,
+                                current = current,
+                                onSignOut = onSignOut,
+                                onSetPrimary = onSetPrimary,
+                                onSwitchAccount = onSwitchAccount,
+                                onCopyCookie = onCopyCookie,
+                                onRemoveAccount = onRemoveAccount,
+                                onQueryQuota = onQueryQuota,
+                                onResumeRewards = onResumeRewards,
+                                onAutoClaim = onAutoClaim,
+                                onSyncProfile = onSyncProfile,
+                                onRename = { renameTarget = it },
+                                onAddCookie = { showCookie = true },
+                                onAddSms = { showSms = true },
+                            )
+                            Spacer(Modifier.height(bottomInset))
+                        }
                     }
-                    SettingsGroup {
-                        GroupTitle("音效")
-                        ChoiceRow(
-                            options = teikengstudio.xmpro.player.EffectPreset.entries
-                                .map { it.id to it.label },
-                            selected = state.effectPreset,
-                            onSelect = onEffect,
-                        )
-                        if (state.effectPreset != teikengstudio.xmpro.player.EffectPreset.Off.id) {
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, top = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("强度", style = MaterialTheme.typography.bodyMedium)
-                                Slider(
-                                    value = state.effectStrength / 100f,
-                                    onValueChange = { onEffectStrength((it * 100).roundToInt()) },
-                                    steps = 0,
+
+                    SettingsPage.Playback -> {
+                        PageHeader("播放设置", onBack = { page = SettingsPage.Root })
+                        val smart = state.skipTrimMode == teikengstudio.xmpro.player.SmartSkip.MODE_SMART
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp),
+                        ) {
+                            SettingsGroup {
+                                GroupTitle("音质")
+                                ChoiceRow(
+                                    options = listOf(
+                                        "auto" to "自动",
+                                        "m4a_128" to "高清",
+                                        "m4a_64" to "标准",
+                                        "mp3_64" to "省流",
+                                        "mp3_32" to "流畅",
+                                    ),
+                                    selected = state.quality,
+                                    onSelect = onQuality,
+                                )
+                                Text(
+                                    "高清优先使用 AAC 128k；会员/听时权限不足时回落到可用码率。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                )
+                            }
+                            SettingsGroup {
+                                val activeEffect = teikengstudio.xmpro.player.EffectPreset.of(state.effectPreset)
+                                GroupTitle("音效")
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 12.dp),
+                                        .fillMaxWidth()
+                                        .clickable { showEffectSheet = true }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            activeEffect.label,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            activeEffect.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
+                                    }
+                                    Text(
+                                        "选择全部 ${teikengstudio.xmpro.player.EffectPreset.entries.size - 1} 档",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(end = 4.dp),
+                                    )
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (activeEffect != teikengstudio.xmpro.player.EffectPreset.Off) {
+                                    GroupDivider()
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("强度", style = MaterialTheme.typography.bodyMedium)
+                                        Slider(
+                                            value = state.effectStrength / 100f,
+                                            onValueChange = { onEffectStrength((it * 100).roundToInt()) },
+                                            steps = 0,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(horizontal = 12.dp),
+                                        )
+                                        Text(
+                                            "${state.effectStrength}%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                            SettingsGroup {
+                                SettingSwitchRow(
+                                    title = "跳过头尾",
+                                    subtitle = if (smart) {
+                                        "优先按喜马拉雅官方推荐位置自动跳过片头片尾"
+                                    } else {
+                                        "按固定秒数跳过开头与结尾"
+                                    },
+                                    checked = state.skipTrimEnabled,
+                                    onCheckedChange = {
+                                        onSkipTrim(it, state.introSkipSeconds, state.outroSkipSeconds, state.skipTrimMode)
+                                    },
                                 )
-                                Text(
-                                    "${state.effectStrength}%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                if (state.skipTrimEnabled) {
+                                    GroupDivider()
+                                    ChoiceRow(
+                                        options = listOf(
+                                            teikengstudio.xmpro.player.SmartSkip.MODE_SMART to "智能",
+                                            teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL to "手动",
+                                        ),
+                                        selected = state.skipTrimMode,
+                                        onSelect = {
+                                            onSkipTrim(true, state.introSkipSeconds, state.outroSkipSeconds, it)
+                                        },
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                }
+                            }
+                            if (state.skipTrimEnabled && !smart) {
+                                SettingsGroup {
+                                    SkipSlider(
+                                        title = "片头",
+                                        seconds = state.introSkipSeconds,
+                                        onValueChange = {
+                                            onSkipTrim(true, it, state.outroSkipSeconds, state.skipTrimMode)
+                                        },
+                                    )
+                                    GroupDivider()
+                                    SkipSlider(
+                                        title = "片尾",
+                                        seconds = state.outroSkipSeconds,
+                                        onValueChange = {
+                                            onSkipTrim(true, state.introSkipSeconds, it, state.skipTrimMode)
+                                        },
+                                    )
+                                    Text(
+                                        "每集起播时自动跳过片头，临近片尾剩余时长时自动切下一集。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    )
+                                }
+                            }
+                            SettingsGroup {
+                                SettingSwitchRow(
+                                    title = "封面评论弹幕",
+                                    subtitle = "播放页封面以弹幕形式飘过当前单集评论",
+                                    checked = state.danmakuEnabled,
+                                    onCheckedChange = onDanmakuEnabled,
                                 )
                             }
-                        }
-                        Text(
-                            "音效由系统音频效果实现，部分机型不支持某一档时会自动跳过。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                    SettingsGroup {
-                        SettingSwitchRow(
-                            title = "跳过头尾",
-                            subtitle = if (smart) {
-                                "自动跳过开头的空白与结尾的静音"
-                            } else {
-                                "按比例裁掉开头与结尾"
-                            },
-                            checked = state.skipTrimEnabled,
-                            onCheckedChange = {
-                                onSkipTrim(it, state.introSkipPermille, state.outroSkipPermille, state.skipTrimMode)
-                            },
-                        )
-                        if (state.skipTrimEnabled) {
-                            GroupDivider()
-                            ChoiceRow(
-                                options = listOf(
-                                    teikengstudio.xmpro.player.SmartSkip.MODE_SMART to "智能",
-                                    teikengstudio.xmpro.player.SmartSkip.MODE_MANUAL to "手动",
-                                ),
-                                selected = state.skipTrimMode,
-                                onSelect = {
-                                    onSkipTrim(true, state.introSkipPermille, state.outroSkipPermille, it)
-                                },
-                            )
+                            Spacer(Modifier.height(bottomInset))
                         }
                     }
-                    if (state.skipTrimEnabled && !smart) {
-                        SettingsGroup {
-                            SkipSlider(
-                                title = "片头",
-                                permille = state.introSkipPermille,
-                                onValueChange = {
-                                    onSkipTrim(true, it, state.outroSkipPermille, state.skipTrimMode)
-                                },
-                            )
-                            GroupDivider()
-                            SkipSlider(
-                                title = "片尾",
-                                permille = state.outroSkipPermille,
-                                onValueChange = {
-                                    onSkipTrim(true, state.introSkipPermille, it, state.skipTrimMode)
-                                },
-                            )
-                            Text(
-                                "百分比按每集实际时长换算；片尾到点后自动切下一集。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(bottomInset))
-                }
-            }
 
-            SettingsPage.Downloads -> {
-                PageHeader("下载", onBack = { page = SettingsPage.Root })
-                DownloadsPage(
-                    tasks = state.downloads,
-                    bottomInset = bottomInset,
-                    onPlay = onPlayDownload,
-                    onPause = onPauseDownload,
-                    onResume = onResumeDownload,
-                    onRemove = onRemoveDownload,
-                    onClearAll = onClearDownloads,
-                )
-            }
+                    SettingsPage.Downloads -> DownloadsPage(
+                        tasks = state.downloads,
+                        localTracks = state.localTracks,
+                        importing = state.importingAudio,
+                        onImport = onImportAudio,
+                        onRemoveLocal = onRemoveLocal,
+                        bottomInset = bottomInset,
+                        header = { title, onBack -> PageHeader(title, onBack = onBack) },
+                        onExit = { page = SettingsPage.Root },
+                        onPlay = onPlayDownload,
+                        onPause = onPauseDownload,
+                        onResume = onResumeDownload,
+                        onRemove = onRemoveDownload,
+                        onPauseMany = onPauseDownloads,
+                        onResumeMany = onResumeDownloads,
+                        onRemoveMany = onRemoveDownloads,
+                        onClearFinished = onClearDownloads,
+                    )
 
-            SettingsPage.Appearance -> {
-                PageHeader("外观", onBack = { page = SettingsPage.Root })
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp),
-                ) {
-                    SettingsGroup {
-                        GroupTitle("主题模式")
-                        ChoiceRow(
-                            options = listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色"),
-                            selected = themeMode,
-                            onSelect = onThemeMode,
-                        )
-                    }
-                    SettingsGroup {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    SettingsPage.Appearance -> {
+                        PageHeader("外观", onBack = { page = SettingsPage.Root })
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp),
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("动态取色", style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    "使用系统壁纸配色（Android 12 及以上）",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 2.dp),
+                            SettingsGroup {
+                                GroupTitle("主题模式")
+                                ChoiceRow(
+                                    options = listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色"),
+                                    selected = themeMode,
+                                    onSelect = onThemeMode,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                            }
+                            SettingsGroup {
+                                SettingSwitchRow(
+                                    title = "动态取色",
+                                    subtitle = "使用系统壁纸配色（Android 12 及以上）",
+                                    checked = state.dynamicColor,
+                                    onCheckedChange = onDynamicColor,
+                                )
+                                GroupDivider()
+                                SettingSwitchRow(
+                                    title = "OLED 纯黑",
+                                    subtitle = "暗色模式下使用纯黑背景",
+                                    checked = oledBlack,
+                                    onCheckedChange = onOledBlack,
                                 )
                             }
-                            Switch(checked = state.dynamicColor, onCheckedChange = onDynamicColor)
+                            SettingsGroup {
+                                GroupTitle("预设主题")
+                                SeedSwatches(
+                                    selected = state.seedColor,
+                                    enabled = !state.dynamicColor,
+                                    onSelect = onSeedColor,
+                                )
+                            }
+                            Spacer(Modifier.height(bottomInset))
                         }
                     }
-                    SettingsGroup {
-                        GroupTitle("预设主题")
-                        SeedSwatches(
-                            selected = state.seedColor,
-                            enabled = !state.dynamicColor,
-                            onSelect = onSeedColor,
+
+                    SettingsPage.Backup -> {
+                        PageHeader("备份与恢复", onBack = { page = SettingsPage.Root })
+                        BackupPage(
+                            bottomInset = bottomInset,
+                            onExport = onExportBackup,
+                            onImport = onImportBackup,
                         )
                     }
-                    SettingsGroup {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("OLED 纯黑", style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    "暗色模式下使用纯黑背景",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
-                            }
-                            Switch(checked = oledBlack, onCheckedChange = onOledBlack)
-                        }
+
+                    SettingsPage.About -> {
+                        PageHeader("关于", onBack = { page = SettingsPage.Root })
+                        AboutPage(
+                            state = state,
+                            bottomInset = bottomInset,
+                            onCheckUpdate = onCheckUpdate,
+                            onDownloadUpdate = onDownloadUpdate,
+                            onInstallUpdate = onInstallUpdate,
+                            onMirror = onMirror,
+                            onAutoCheckUpdate = onAutoCheckUpdate,
+                            onOpenLink = onOpenLink,
+                            onDismissResult = onDismissUpdate,
+                        )
                     }
-                    Spacer(Modifier.height(bottomInset))
                 }
-            }
-
-            SettingsPage.Backup -> {
-                PageHeader("备份与恢复", onBack = { page = SettingsPage.Root })
-                BackupPage(
-                    bottomInset = bottomInset,
-                    onExport = onExportBackup,
-                    onImport = onImportBackup,
-                )
-            }
-
-            SettingsPage.About -> {
-                PageHeader("关于", onBack = { page = SettingsPage.Root })
-                AboutPage(
-                    state = state,
-                    bottomInset = bottomInset,
-                    onCheckUpdate = onCheckUpdate,
-                    onDownloadUpdate = onDownloadUpdate,
-                    onInstallUpdate = onInstallUpdate,
-                    onMirror = onMirror,
-                    onAutoCheckUpdate = onAutoCheckUpdate,
-                    onOpenLink = onOpenLink,
-                    onDismissResult = onDismissUpdate,
-                )
             }
         }
     }
@@ -551,6 +700,16 @@ fun SettingsScreen(
             },
         )
     }
+    if (showEffectSheet) {
+        EffectSheet(
+            preset = state.effectPreset,
+            strength = state.effectStrength,
+            onPreset = onEffect,
+            onStrength = onEffectStrength,
+            onDismiss = { showEffectSheet = false },
+        )
+    }
+
     if (showCookie) {
         CookieDialog(
             onDismiss = { showCookie = false },
@@ -586,20 +745,23 @@ private fun SettingsRoot(
     onSwitchAccount: (String) -> Unit,
     onCopyCookie: (String) -> Unit,
     onOpenSocial: (String) -> Unit,
+    onAddCookie: () -> Unit,
+    onAddSms: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 14.dp),
     ) {
         Text(
             "我的",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 10.dp),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 6.dp, top = 16.dp, bottom = 10.dp),
         )
-        SettingsGroup {
+        SettingsGroup(elevated = true) {
             ProfileHeader(
                 state = state,
                 account = current,
@@ -609,53 +771,64 @@ private fun SettingsRoot(
                 onSwitchAccount = onSwitchAccount,
                 onCopyCookie = onCopyCookie,
                 onOpenSocial = onOpenSocial,
+                onAddCookie = onAddCookie,
+                onAddSms = onAddSms,
             )
         }
+        SettingsSectionLabel("账号与媒体")
         SettingsGroup {
             SettingsRow(
                 title = "账号与听时",
                 subtitle = if (current == null) "未登录" else "多账号、听时领取与登录方式",
                 icon = Icons.Filled.Person,
+                accent = scheme.primary,
                 onClick = { onNavigate(SettingsPage.Account) },
             )
-            GroupDivider()
+            InsetGroupDivider()
             SettingsRow(
                 title = "播放设置",
-                subtitle = "音质 · 跳过头尾",
+                subtitle = "音质 · 音效 · 跳过头尾",
                 icon = Icons.Filled.PlayCircleOutline,
+                accent = scheme.tertiary,
                 onClick = { onNavigate(SettingsPage.Playback) },
             )
-            GroupDivider()
+            InsetGroupDivider()
             SettingsRow(
-                title = "下载",
+                title = "下载与本地音频",
                 subtitle = if (state.downloads.isEmpty()) {
-                    "离线剧集与存储占用"
+                    "管理离线剧集, 导入手机音频"
                 } else {
                     "已下载 ${state.downloads.count { it.state == teikengstudio.xmpro.download.DownloadState.DONE }} 集 · " +
                         formatBytes(state.downloads.sumOf { it.total.coerceAtLeast(it.received) })
                 },
                 icon = Icons.Filled.FileDownload,
+                accent = scheme.secondary,
                 onClick = { onNavigate(SettingsPage.Downloads) },
             )
-            GroupDivider()
+        }
+        SettingsSectionLabel("偏好与系统")
+        SettingsGroup {
             SettingsRow(
                 title = "外观",
                 subtitle = themeLabel(themeMode),
                 icon = Icons.Filled.Palette,
+                accent = scheme.primary,
                 onClick = { onNavigate(SettingsPage.Appearance) },
             )
-            GroupDivider()
+            InsetGroupDivider()
             SettingsRow(
                 title = "备份与恢复",
                 subtitle = "导出订阅、书签与登录信息",
                 icon = Icons.Filled.SaveAlt,
+                accent = scheme.secondary,
                 onClick = { onNavigate(SettingsPage.Backup) },
             )
-            GroupDivider()
+            InsetGroupDivider()
             SettingsRow(
                 title = "关于",
-                subtitle = "版本信息与许可",
+                subtitle = "版本信息与更新",
                 icon = Icons.Filled.Info,
+                accent = scheme.tertiary,
                 onClick = { onNavigate(SettingsPage.About) },
             )
         }
@@ -673,78 +846,132 @@ private fun ProfileHeader(
     onSwitchAccount: (String) -> Unit,
     onCopyCookie: (String) -> Unit,
     onOpenSocial: (String) -> Unit,
+    onAddCookie: () -> Unit,
+    onAddSms: () -> Unit,
 ) {
     var switchOpen by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+
+    Column(Modifier.fillMaxWidth().padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
+            Row(
                 Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(enabled = !state.accountBusy) { switchOpen = true }
+                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                val avatar = account?.avatarUrl
-                if (avatar != null) {
-                    coil.compose.AsyncImage(
-                        model = avatar,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else if (account != null) {
+                Box(
+                    Modifier
+                        .size(62.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    scheme.primary.copy(alpha = 0.38f),
+                                    scheme.tertiary.copy(alpha = 0.24f),
+                                ),
+                            ),
+                        )
+                        .padding(2.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val avatar = account?.avatarUrl
+                    if (avatar != null) {
+                        coil.compose.AsyncImage(
+                            model = avatar,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else if (account != null) {
+                        Text(
+                            (account.nickname.take(1).ifEmpty { account.uid.take(1) }).ifEmpty { "我" },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onPrimaryContainer,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.Person,
+                            contentDescription = null,
+                            tint = scheme.onPrimaryContainer,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            account?.nickname?.ifEmpty { "喜马拉雅账号" } ?: "未登录",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (account?.primary == true) {
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(scheme.primary.copy(alpha = if (isDark) 0.22f else 0.13f))
+                                    .border(
+                                        0.7.dp,
+                                        scheme.primary.copy(alpha = if (isDark) 0.36f else 0.22f),
+                                        CircleShape,
+                                    )
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    "主账号",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = scheme.primary,
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        (account.nickname.take(1).ifEmpty { account.uid.take(1) }).ifEmpty { "我" },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                } else {
-                    Icon(
-                        Icons.Filled.Person,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(26.dp),
+                        if (account == null) {
+                            "登录后同步订阅、听更新与云历史"
+                        } else {
+                            listOfNotNull(
+                                account.mobile.takeIf { it.isNotEmpty() },
+                                "UID ${account.uid}",
+                            ).joinToString(" · ")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
-            Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                Text(
-                    account?.nickname?.ifEmpty { "喜马拉雅账号" } ?: "未登录",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    if (account == null) {
-                        "登录后同步订阅、听更新与云历史"
-                    } else {
-                        listOfNotNull(
-                            account.mobile.takeIf { it.isNotEmpty() },
-                            "UID ${account.uid}",
-                            if (account.primary) "主账号" else null,
-                        ).joinToString(" · ")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            }
             if (account != null && state.accounts.size > 1) {
-                FilledTonalButton(
+                GlassPillButton(
                     onClick = { switchOpen = true },
                     enabled = !state.accountBusy,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    modifier = Modifier.padding(start = 8.dp),
                 ) {
                     Icon(
                         Icons.Filled.SwapHoriz,
                         contentDescription = null,
-                        modifier = Modifier.size(17.dp),
+                        modifier = Modifier.size(16.dp),
+                        tint = scheme.primary,
                     )
                     Text(
                         "切换",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(start = 4.dp),
@@ -753,29 +980,45 @@ private fun ProfileHeader(
             }
         }
 
+        // Inset translucent stats tray with hairline vertical dividers.
+        val trayBg = if (isDark) {
+            scheme.surfaceContainerHighest.copy(alpha = 0.42f)
+        } else {
+            Color.White.copy(alpha = 0.58f)
+        }
+        val trayBorder = if (isDark) {
+            Color.White.copy(alpha = 0.08f)
+        } else {
+            Color.White.copy(alpha = 0.85f)
+        }
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(top = 16.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clip(RoundedCornerShape(18.dp))
+                .background(trayBg)
+                .border(0.8.dp, trayBorder, RoundedCornerShape(18.dp))
                 .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Stat(
                 account?.following?.toString() ?: "—",
                 "关注",
                 Modifier.weight(1f).clickable { onOpenSocial("following") },
             )
+            StatDivider()
             Stat(
                 account?.followers?.toString() ?: "—",
                 "粉丝",
                 Modifier.weight(1f).clickable { onOpenSocial("fans") },
             )
+            StatDivider()
             Stat(
                 account?.subscriptionCount?.toString() ?: "${state.subscriptions.size}",
                 "订阅",
                 Modifier.weight(1f).clickable { onOpenSocial("subscriptions") },
             )
+            StatDivider()
             Stat(
                 "${state.favorites.size}",
                 "收藏",
@@ -785,56 +1028,88 @@ private fun ProfileHeader(
 
         if (account != null) {
             val balance = account.balance
-            Text(
-                listOfNotNull(
-                    balance?.let { "本机可用听时 " + formatListeningTime(it.remainingSeconds) },
-                    balance?.let {
-                        "核验于 " + SimpleDateFormat("M-d HH:mm", Locale.CHINA)
-                            .format(Date(it.checkedAt.toEpochMilli()))
-                    } ?: if (account.quotaRejected) "听时核验被拒绝" else "尚未核验听时",
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 10.dp),
-            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (isDark) {
+                            scheme.primaryContainer.copy(alpha = 0.18f)
+                        } else {
+                            scheme.primaryContainer.copy(alpha = 0.34f)
+                        },
+                    )
+                    .border(
+                        0.7.dp,
+                        scheme.primary.copy(alpha = if (isDark) 0.22f else 0.16f),
+                        RoundedCornerShape(14.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    balance?.let { "本机听时  ${formatListeningTime(it.remainingSeconds)}" }
+                        ?: if (account.quotaRejected) "听时核验被拒绝" else "尚未核验听时",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (account.quotaRejected && balance == null) scheme.error else scheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (balance != null) {
+                    Text(
+                        SimpleDateFormat("M-d HH:mm", Locale.CHINA)
+                            .format(Date(balance.checkedAt.toEpochMilli())),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
             Row(
                 Modifier.fillMaxWidth().padding(top = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Neutral like its neighbours: the balance check is not the
-                // primary action on this card.
-                FilledTonalButton(
+                GlassPillButton(
                     onClick = { onQueryQuota(account.identity) },
                     enabled = !state.accountBusy,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                    modifier = Modifier.weight(1f),
-                ) { Text("查询时长", maxLines = 1, softWrap = false) }
-                FilledTonalButton(
-                    onClick = { onClaimOnce(account.identity) },
-                    enabled = !state.accountBusy,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                    modifier = Modifier.weight(1f),
-                ) { Text("单次领取", maxLines = 1, softWrap = false) }
-                // Mirrors the switch further down, shown here because this is
-                // where the balance it affects lives.
-                FilledTonalButton(
-                    onClick = { onAutoClaim(!state.autoClaim) },
-                    enabled = !state.accountBusy,
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
-                        containerColor = if (state.autoClaim) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                    ),
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(
-                        if (state.autoClaim) "自动领取·开" else "自动领取·关",
+                        "查询时长",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                GlassPillButton(
+                    onClick = { onClaimOnce(account.identity) },
+                    enabled = !state.accountBusy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        "单次领取",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                GlassPillButton(
+                    onClick = { onAutoClaim(!state.autoClaim) },
+                    enabled = !state.accountBusy,
+                    active = state.autoClaim,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        if (state.autoClaim) "自动领 · 开" else "自动领 · 关",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (state.autoClaim) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (state.autoClaim) scheme.primary else scheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -851,62 +1126,249 @@ private fun ProfileHeader(
                 switchOpen = false
                 onSwitchAccount(identity)
             },
+            onAddCookie = {
+                switchOpen = false
+                onAddCookie()
+            },
+            onAddSms = {
+                switchOpen = false
+                onAddSms()
+            },
             onDismiss = { switchOpen = false },
         )
     }
 }
 
-/** Picks which account is in use; welfare actions only apply after switching. */
+@Composable
+private fun StatDivider() {
+    Box(
+        Modifier
+            .width(0.6.dp)
+            .height(20.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    )
+}
+
+@Composable
+private fun GlassPillButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    val bg by animateColorAsState(
+        targetValue = when {
+            active && isDark -> scheme.primary.copy(alpha = 0.22f)
+            active -> scheme.primaryContainer.copy(alpha = 0.72f)
+            isDark -> scheme.surfaceContainerHighest.copy(alpha = 0.55f)
+            else -> Color.White.copy(alpha = 0.72f)
+        },
+        animationSpec = tween(180),
+        label = "glassPillBg",
+    )
+    val rim by animateColorAsState(
+        targetValue = when {
+            active -> scheme.primary.copy(alpha = if (isDark) 0.45f else 0.35f)
+            isDark -> Color.White.copy(alpha = 0.12f)
+            else -> scheme.outlineVariant.copy(alpha = 0.40f)
+        },
+        animationSpec = tween(180),
+        label = "glassPillRim",
+    )
+    Row(
+        modifier = modifier
+            .height(38.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(0.8.dp, rim, CircleShape)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+/** Picks which account is in use or adds a new login from a glass bottom sheet. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun AccountPicker(
     accounts: List<AccountSummary>,
     current: AccountSummary?,
     onPick: (String) -> Unit,
+    onAddCookie: () -> Unit,
+    onAddSms: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("切换账号") },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                for (row in accounts) {
-                    val active = row.identity == current?.identity
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = !active) { onPick(row.identity) }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                row.nickname.ifEmpty { "账号 ${row.uid.ifEmpty { row.identity.take(8) }}" },
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                "UID ${row.uid.ifEmpty { "—" }} · " +
-                                    (row.balance?.let { formatListeningTime(it.remainingSeconds) } ?: "听时未核验"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "切换账号",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (accounts.isEmpty()) "未登录" else "共 ${accounts.size} 个",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            if (accounts.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (row in accounts) {
+                        val active = row.identity == current?.identity
+                        val name = row.nickname.ifEmpty { "账号 ${row.uid.ifEmpty { row.identity.take(8) }}" }
+                        val cardBg = when {
+                            active && isDark -> scheme.primary.copy(alpha = 0.16f)
+                            active -> scheme.primaryContainer.copy(alpha = 0.48f)
+                            isDark -> scheme.surfaceContainerHigh.copy(alpha = 0.55f)
+                            else -> scheme.surfaceContainerLow
                         }
-                        if (active) {
-                            Text(
-                                "使用中",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                        val cardRim = when {
+                            active -> scheme.primary.copy(alpha = if (isDark) 0.45f else 0.32f)
+                            isDark -> Color.White.copy(alpha = 0.10f)
+                            else -> scheme.outlineVariant.copy(alpha = 0.35f)
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(cardBg)
+                                .border(0.85.dp, cardRim, RoundedCornerShape(18.dp))
+                                .clickable(enabled = !active) { onPick(row.identity) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Avatar(url = row.avatarUrl, fallback = name, size = 42)
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (row.primary) {
+                                        Box(
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(scheme.primary.copy(alpha = if (isDark) 0.22f else 0.13f))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                "主账号",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    "UID ${row.uid.ifEmpty { "—" }} · " +
+                                        (row.balance?.let { formatListeningTime(it.remainingSeconds) } ?: "听时未核验"),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                            if (active) {
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(scheme.primary.copy(alpha = if (isDark) 0.26f else 0.14f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(
+                                        "使用中",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.primary,
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "切换",
+                                    tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassPillButton(
+                    onClick = onAddCookie,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        Icons.Filled.Key,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        "Cookie 登录",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+                GlassPillButton(
+                    onClick = onAddSms,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        Icons.Filled.Sms,
+                        contentDescription = null,
+                        tint = scheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        "短信登录",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -997,36 +1459,43 @@ private fun SeedSwatches(
     onSelect: (Int) -> Unit,
 ) {
     androidx.compose.foundation.layout.FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         for ((_, color) in SeedPresets) {
             val argb = color.toArgb()
             val active = argb == selected
             Box(
                 Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(color)
                     .then(
                         if (active) {
-                            Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                        } else {
                             Modifier
+                                .border(2.dp, color, CircleShape)
+                                .padding(3.dp)
+                        } else {
+                            Modifier.padding(2.dp)
                         },
+                    )
+                    .clip(CircleShape)
+                    .background(color)
+                    .border(
+                        0.8.dp,
+                        Color.White.copy(alpha = 0.45f),
+                        CircleShape,
                     )
                     .alpha(if (enabled) 1f else 0.4f)
                     .clickable(enabled = enabled) { onSelect(argb) },
                 contentAlignment = Alignment.Center,
             ) {
                 if (active) {
-                    Box(
-                        Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            // Deliberately not themed: a QR code is only scannable as black on white.
-                            .background(Color.White),
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -1040,24 +1509,62 @@ private fun <T> ChoiceRow(
     selected: T,
     onSelect: (T) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    val trackBg = if (isDark) {
+        scheme.surfaceContainerHighest.copy(alpha = 0.50f)
+    } else {
+        scheme.surfaceContainerHigh.copy(alpha = 0.65f)
+    }
+    val trackRim = if (isDark) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        Color.White.copy(alpha = 0.70f)
+    }
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(trackBg)
+            .border(0.7.dp, trackRim, CircleShape)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         for ((value, label) in options) {
             val active = value == selected
+            val pillBg by animateColorAsState(
+                targetValue = when {
+                    active && isDark -> scheme.primary.copy(alpha = 0.28f)
+                    active -> Color.White.copy(alpha = 0.94f)
+                    else -> Color.Transparent
+                },
+                animationSpec = tween(180),
+                label = "choiceBg",
+            )
+            val pillRim by animateColorAsState(
+                targetValue = when {
+                    active && isDark -> scheme.primary.copy(alpha = 0.52f)
+                    active -> scheme.outlineVariant.copy(alpha = 0.28f)
+                    else -> Color.Transparent
+                },
+                animationSpec = tween(180),
+                label = "choiceRim",
+            )
+            val textColor by animateColorAsState(
+                targetValue = when {
+                    active -> scheme.primary
+                    else -> scheme.onSurfaceVariant
+                },
+                animationSpec = tween(180),
+                label = "choiceText",
+            )
             Box(
                 Modifier
                     .weight(1f)
                     .clip(CircleShape)
-                    .background(
-                        if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    )
+                    .background(pillBg)
+                    .border(0.8.dp, pillRim, CircleShape)
                     .clickable { if (!active) onSelect(value) }
                     .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center,
@@ -1066,11 +1573,8 @@ private fun <T> ChoiceRow(
                     label,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (active) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    color = textColor,
+                    maxLines = 1,
                 )
             }
         }
@@ -1078,24 +1582,84 @@ private fun <T> ChoiceRow(
 }
 
 @Composable
-private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+private fun SettingsGroup(
+    elevated: Boolean = false,
+    shape: Shape = RoundedCornerShape(24.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    val fillBrush = if (isDark) {
+        Brush.verticalGradient(
+            listOf(
+                scheme.surfaceContainerHigh.copy(alpha = if (elevated) 0.58f else 0.48f),
+                scheme.surfaceContainerLow.copy(alpha = if (elevated) 0.46f else 0.38f),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (elevated) 0.84f else 0.74f),
+                scheme.surfaceContainerLow.copy(alpha = if (elevated) 0.74f else 0.66f),
+            ),
+        )
+    }
+    val rimBrush = if (isDark) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (elevated) 0.18f else 0.13f),
+                scheme.outlineVariant.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.04f),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.96f),
+                scheme.outlineVariant.copy(alpha = 0.30f),
+            ),
+        )
+    }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(vertical = 6.dp)
+            .then(
+                if (!isDark) {
+                    Modifier.shadow(
+                        elevation = if (elevated) 10.dp else 4.dp,
+                        shape = shape,
+                        ambientColor = scheme.primary.copy(alpha = 0.08f),
+                        spotColor = scheme.primary.copy(alpha = 0.10f),
+                        clip = false,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .clip(shape)
+            .background(fillBrush)
+            .border(0.85.dp, rimBrush, shape),
     ) {
-        Column { content() }
+        Column(Modifier.fillMaxWidth()) { content() }
     }
 }
 
 @Composable
 private fun GroupDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp),
-        thickness = 0.6.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        modifier = Modifier.padding(horizontal = 16.dp),
+        thickness = 0.55.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f),
+    )
+}
+
+@Composable
+private fun InsetGroupDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 66.dp, end = 16.dp),
+        thickness = 0.55.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f),
     )
 }
 
@@ -1115,8 +1679,11 @@ private fun SettingsRow(
     title: String,
     subtitle: String,
     icon: ImageVector,
+    accent: Color = MaterialTheme.colorScheme.primary,
     onClick: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
     Row(
         Modifier
             .fillMaxWidth()
@@ -1126,16 +1693,21 @@ private fun SettingsRow(
     ) {
         Box(
             Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accent.copy(alpha = if (isDark) 0.18f else 0.12f))
+                .border(
+                    0.7.dp,
+                    accent.copy(alpha = if (isDark) 0.30f else 0.20f),
+                    RoundedCornerShape(12.dp),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
+                tint = accent,
+                modifier = Modifier.size(20.dp),
             )
         }
         Column(
@@ -1143,11 +1715,15 @@ private fun SettingsRow(
                 .weight(1f)
                 .padding(horizontal = 12.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+            )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 2.dp),
@@ -1156,7 +1732,8 @@ private fun SettingsRow(
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -1176,14 +1753,46 @@ private fun InfoRow(title: String, subtitle: String) {
 
 @Composable
 private fun PageHeader(title: String, onBack: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
     Row(
-        Modifier.fillMaxWidth().padding(start = 6.dp, top = 6.dp, end = 16.dp, bottom = 2.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, top = 10.dp, end = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(
+                    if (isDark) {
+                        scheme.surfaceContainerHigh.copy(alpha = 0.65f)
+                    } else {
+                        Color.White.copy(alpha = 0.78f)
+                    },
+                )
+                .border(
+                    0.8.dp,
+                    if (isDark) Color.White.copy(alpha = 0.14f) else scheme.outlineVariant.copy(alpha = 0.35f),
+                    CircleShape,
+                )
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "返回",
+                tint = scheme.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -1208,6 +1817,87 @@ private fun AccountContent(
         LoginEntry(onAddCookie = onAddCookie, onAddSms = onAddSms)
         return
     }
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    val displayName = current.nickname.ifEmpty { "账号 ${current.uid.ifEmpty { current.identity.take(8) }}" }
+
+    SettingsGroup(elevated = true) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(url = current.avatarUrl, fallback = displayName, size = 50)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (current.primary) {
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(scheme.primary.copy(alpha = if (isDark) 0.22f else 0.13f))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    "主账号",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.primary,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        listOfNotNull(
+                            current.uid.takeIf { it.isNotEmpty() }?.let { "UID $it" },
+                            current.balance?.let { "听时 ${formatListeningTime(it.remainingSeconds)}" } ?: "听时未核验",
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GlassPillButton(
+                    onClick = { onRename(current.identity) },
+                    enabled = !state.accountBusy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.Badge, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(15.dp))
+                    Text("改名", style = MaterialTheme.typography.labelMedium, color = scheme.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 4.dp))
+                }
+                GlassPillButton(
+                    onClick = onSyncProfile,
+                    enabled = !state.accountBusy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(15.dp))
+                    Text("同步", style = MaterialTheme.typography.labelMedium, color = scheme.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 4.dp))
+                }
+                GlassPillButton(
+                    onClick = { onCopyCookie(current.identity) },
+                    enabled = !state.accountBusy,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(15.dp))
+                    Text("复制", style = MaterialTheme.typography.labelMedium, color = scheme.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 4.dp))
+                }
+            }
+        }
+    }
+
     if (state.accounts.size > 1) {
         SettingsSectionLabel("其他账号 · 点击即可切换")
         for (account in state.accounts.filter { it.identity != current.identity }) {
@@ -1223,57 +1913,48 @@ private fun AccountContent(
             }
         }
     }
-    SettingsSectionLabel("账号管理")
+
+    SettingsSectionLabel("添加账号")
     SettingsGroup {
         ActionRow(
-            title = "修改账号名",
-            subtitle = "同步失败时可自定义显示名称",
-            onClick = { onRename(current.identity) },
-        )
-        GroupDivider()
-        ActionRow(
-            title = "同步账号资料",
-            subtitle = "从喜马拉雅拉取昵称、头像与关注粉丝数",
-            onClick = onSyncProfile,
-        )
-        GroupDivider()
-        ActionRow(
-            title = "复制登录信息",
-            subtitle = "导出本账号 Cookie，可粘贴到其他设备的 Cookie 导入",
-            onClick = { onCopyCookie(current.identity) },
-        )
-        GroupDivider()
-        ActionRow(
-            title = "添加 Cookie 账号",
-            subtitle = "粘贴极速版 Cookie 或登录信息 JSON",
+            title = "Cookie 登录",
+            subtitle = "粘贴 Cookie 或登录 JSON",
+            icon = Icons.Filled.Key,
+            accent = scheme.primary,
             onClick = onAddCookie,
         )
-        GroupDivider()
+        InsetGroupDivider()
         ActionRow(
-            title = "短信登录新账号",
+            title = "短信登录",
             subtitle = "手机号 + 安全验证",
+            icon = Icons.Filled.Sms,
+            accent = scheme.tertiary,
             onClick = onAddSms,
         )
-        GroupDivider()
-        ActionRow(
-            title = "退出当前账号",
-            subtitle = "仅清除本机登录信息，听时记录保留",
-            danger = true,
-            onClick = onSignOut,
-        )
     }
+
     SettingsSectionLabel("听时")
     SettingsGroup {
+        ActionRow(
+            title = "查询听时",
+            subtitle = current.balance?.let {
+                "上次核验 " + SimpleDateFormat("M-d HH:mm", Locale.CHINA).format(Date(it.checkedAt.toEpochMilli()))
+            } ?: "查询本机可用听时余额",
+            icon = Icons.Filled.Schedule,
+            accent = scheme.secondary,
+            onClick = { if (!state.accountBusy) onQueryQuota(current.identity) },
+        )
+        InsetGroupDivider()
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("自动领取听时", style = MaterialTheme.typography.bodyLarge)
+                Text("自动领听时", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "后台自动领取可用的听时，无需手动操作",
+                    "后台自动领取可用听时",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
@@ -1292,14 +1973,14 @@ private fun AccountContent(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "该账号的自动领取已暂停",
+                        "自动领取已暂停",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.error,
+                        color = scheme.error,
                     )
                     Text(
-                        "请先在官方 App 核对上一次领取结果，再恢复自动领取",
+                        "请在官方 App 核对后恢复",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = scheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
@@ -1309,6 +1990,18 @@ private fun AccountContent(
                 ) { Text("恢复") }
             }
         }
+    }
+
+    SettingsSectionLabel("当前会话")
+    SettingsGroup {
+        ActionRow(
+            title = "退出登录",
+            subtitle = "仅清除本机凭据，听时记录保留",
+            icon = Icons.AutoMirrored.Filled.Logout,
+            accent = scheme.error,
+            danger = true,
+            onClick = onSignOut,
+        )
     }
 }
 
@@ -1365,7 +2058,7 @@ private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             value,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -1383,9 +2076,13 @@ private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
 private fun ActionRow(
     title: String,
     subtitle: String,
+    icon: ImageVector? = null,
+    accent: Color = MaterialTheme.colorScheme.primary,
     danger: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
     Row(
         Modifier
             .fillMaxWidth()
@@ -1393,20 +2090,37 @@ private fun ActionRow(
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accent.copy(alpha = if (isDark) 0.18f else 0.12f))
+                    .border(
+                        0.7.dp,
+                        accent.copy(alpha = if (isDark) 0.30f else 0.20f),
+                        RoundedCornerShape(11.dp),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (danger) {
-                    MaterialTheme.colorScheme.error
+                    scheme.error
                 } else {
-                    MaterialTheme.colorScheme.onSurface
+                    scheme.onSurface
                 },
             )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 2.dp),
@@ -1415,7 +2129,8 @@ private fun ActionRow(
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
@@ -1430,6 +2145,9 @@ private fun AccountCard(
     onRemove: (String) -> Unit,
     onCopyCookie: (String) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.25f
+    val name = account.nickname.ifEmpty { "账号 ${account.uid.ifEmpty { account.identity.take(8) }}" }
     Column(
         Modifier
             .fillMaxWidth()
@@ -1437,80 +2155,95 @@ private fun AccountCard(
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                account.nickname.ifEmpty { "账号 ${account.uid.ifEmpty { account.identity.take(8) }}" },
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (account.primary) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
+            Avatar(url = account.avatarUrl, fallback = name, size = 40)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        "主账号",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (account.primary) {
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(scheme.primary.copy(alpha = if (isDark) 0.22f else 0.13f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                "主账号",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.primary,
+                            )
+                        }
+                    }
                 }
+                Text(
+                    "设备 ${account.deviceHint} · " +
+                        (account.balance?.let { formatListeningTime(it.remainingSeconds) } ?: "听时未核验"),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
             }
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = "切换到此账号",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp).size(18.dp),
+                tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(20.dp),
             )
         }
-        Text(
-            "设备 ${account.deviceHint} · " +
-                (account.balance?.let { formatListeningTime(it.remainingSeconds) } ?: "听时未核验"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 3.dp),
-        )
         if (account.paused) {
             Text(
                 "领取已暂停，请先在官方 App 核对上一次结果。",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(top = 4.dp),
+                color = scheme.error,
+                modifier = Modifier.padding(top = 6.dp),
             )
         }
         Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
+            Modifier.fillMaxWidth().padding(top = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Wrapping row: labels stay on one line each and move down as a whole
-            // instead of being squeezed into two-character columns.
             FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!account.primary) {
-                    TextButton(onClick = { onSetPrimary(account.identity) }, enabled = !busy) {
-                        Text("设为主账号", maxLines = 1, softWrap = false)
+                    GlassPillButton(onClick = { onSetPrimary(account.identity) }, enabled = !busy) {
+                        Text("设为主号", style = MaterialTheme.typography.labelMedium, color = scheme.onSurface, maxLines = 1, softWrap = false)
                     }
                 }
-                // Welfare actions belong to the account in use, so an inactive
-                // account only offers switching.
-                TextButton(onClick = { onSwitch(account.identity) }, enabled = !busy) {
-                    Text("切换到该账号", maxLines = 1, softWrap = false)
+                GlassPillButton(onClick = { onSwitch(account.identity) }, enabled = !busy, active = true) {
+                    Text("切换", style = MaterialTheme.typography.labelMedium, color = scheme.primary, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
-                TextButton(onClick = { onCopyCookie(account.identity) }, enabled = !busy) {
-                    Text("复制登录信息", maxLines = 1, softWrap = false)
+                GlassPillButton(onClick = { onCopyCookie(account.identity) }, enabled = !busy) {
+                    Text("复制", style = MaterialTheme.typography.labelMedium, color = scheme.onSurface, maxLines = 1, softWrap = false)
                 }
-                // Destructive action is an icon so it never competes for label width.
-                IconButton(onClick = { onRemove(account.identity) }, enabled = !busy) {
-                    Icon(
-                        Icons.Outlined.DeleteOutline,
-                        contentDescription = "移除账号",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+            }
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(scheme.error.copy(alpha = if (isDark) 0.16f else 0.10f))
+                    .border(0.7.dp, scheme.error.copy(alpha = 0.25f), CircleShape)
+                    .clickable(enabled = !busy) { onRemove(account.identity) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Outlined.DeleteOutline,
+                    contentDescription = "移除账号",
+                    tint = scheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
@@ -1925,12 +2658,9 @@ private fun SettingSwitchRow(
     }
 }
 
-/**
- * Trim point as a share of the track rather than a fixed number of seconds, so
- * one setting fits a 3-minute clip and a 40-minute episode alike.
- */
+/** Trim point in fixed seconds (0–180s). */
 @Composable
-private fun SkipSlider(title: String, permille: Int, onValueChange: (Int) -> Unit) {
+private fun SkipSlider(title: String, seconds: Int, onValueChange: (Int) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -1940,28 +2670,17 @@ private fun SkipSlider(title: String, permille: Int, onValueChange: (Int) -> Uni
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.weight(1f))
             Text(
-                percentLabel(permille),
+                if (seconds == 0) "不跳过" else "$seconds 秒",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
         Slider(
-            value = permille.toFloat(),
+            value = seconds.toFloat(),
             onValueChange = { onValueChange(it.roundToInt()) },
-            valueRange = 0f..teikengstudio.xmpro.data.MAX_SKIP_PERMILLE.toFloat(),
+            valueRange = 0f..teikengstudio.xmpro.data.MAX_SKIP_SECONDS.toFloat(),
         )
-    }
-}
-
-/** `30` per-mille reads as "+0:18 / 10 分钟 · 3%". */
-private fun percentLabel(permille: Int): String {
-    val percent = permille / 10.0
-    val seconds = permille * 6 / 10 // per-mille of a 10-minute reference episode
-    return if (permille == 0) {
-        "不跳过"
-    } else {
-        "%.1f%% · 10 分钟约 %d 秒".format(percent, seconds)
     }
 }
 
@@ -1997,41 +2716,107 @@ private fun AboutPage(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 14.dp),
     ) {
+        val scheme = MaterialTheme.colorScheme
+        val isDark = scheme.surface.luminance() < 0.25f
         Column(
-            Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp),
+            Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Image(
-                painter = painterResource(R.mipmap.ic_launcher_foreground),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(96.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+            val iconShape = RoundedCornerShape(26.dp)
+            val iconBgBrush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF1A4D38),
+                    Color(0xFF103828),
+                    Color(0xFF0A2419),
+                ),
             )
+            val iconRimBrush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isDark) 0.34f else 0.72f),
+                    Color(0xFF8CD5B5).copy(alpha = if (isDark) 0.16f else 0.24f),
+                    Color.Black.copy(alpha = 0.22f),
+                ),
+            )
+            val iconGlossBrush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.20f),
+                    Color.White.copy(alpha = 0.04f),
+                    Color.Transparent,
+                ),
+            )
+            Box(
+                Modifier
+                    .size(94.dp)
+                    .shadow(
+                        elevation = if (isDark) 8.dp else 16.dp,
+                        shape = iconShape,
+                        ambientColor = Color(0xFF0D2E20).copy(alpha = 0.35f),
+                        spotColor = Color(0xFF0D2E20).copy(alpha = 0.40f),
+                        clip = false,
+                    )
+                    .clip(iconShape)
+                    .background(iconBgBrush)
+                    .border(1.1.dp, iconRimBrush, iconShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .align(Alignment.TopCenter)
+                        .background(iconGlossBrush),
+                )
+                Image(
+                    painter = painterResource(R.mipmap.ic_launcher_foreground),
+                    contentDescription = "XMPro",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.24f
+                            scaleY = 1.24f
+                        },
+                )
+            }
             Text(
                 "XMPro",
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(top = 14.dp),
             )
-            Text(
-                if (version.isEmpty()) "版本未知" else "版本 $version",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            Text(
-                "by Angus",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                modifier = Modifier.padding(top = 2.dp),
-            )
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (isDark) {
+                                scheme.surfaceContainerHigh.copy(alpha = 0.65f)
+                            } else {
+                                Color.White.copy(alpha = 0.75f)
+                            },
+                        )
+                        .border(
+                            0.7.dp,
+                            if (isDark) Color.White.copy(alpha = 0.14f) else scheme.outlineVariant.copy(alpha = 0.35f),
+                            CircleShape,
+                        )
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        if (version.isEmpty()) "版本未知" else "v$version",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
-        GroupTitle("信息")
+        SettingsSectionLabel("信息")
         SettingsGroup {
             SettingSwitchRow(
                 title = "自动检查更新",
@@ -2042,22 +2827,25 @@ private fun AboutPage(
             GroupDivider()
             SettingsRow(
                 title = "检查更新",
-                subtitle = if (state.updateChecking) "正在连接 GitHub…" else "连接官方仓库获取最新版本",
+                subtitle = if (state.updateChecking) "正在连接 GitHub…" else "从本项目获取同签名更新",
                 icon = Icons.Filled.Refresh,
+                accent = scheme.primary,
                 onClick = { if (!state.updateChecking) onCheckUpdate() },
             )
-            GroupDivider()
+            InsetGroupDivider()
             SettingsRow(
                 title = "反代加速",
                 subtitle = mirrorLabel,
                 icon = Icons.Filled.SwapHoriz,
+                accent = scheme.secondary,
                 onClick = { mirrorOpen = true },
             )
-            GroupDivider()
+            InsetGroupDivider()
             SettingsRow(
                 title = "GitHub 仓库",
                 subtitle = "查看源码与提交记录",
                 icon = Icons.Filled.Code,
+                accent = scheme.tertiary,
                 onClick = { onOpenLink(teikengstudio.xmpro.updater.Updater.WEB_URL) },
             )
         }

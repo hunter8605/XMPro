@@ -17,13 +17,14 @@ import java.io.File
  * Process-wide service graph. Everything is created lazily so an unused service
  * never touches disk, network or the keystore.
  */
-/** Trim points are stored per-thousand of the track; this caps each side. */
-const val MAX_SKIP_PERMILLE = 400
+/** Trim points are stored in seconds; this caps each side (3 minutes). */
+const val MAX_SKIP_SECONDS = 180
 
-/** Default trim per side when the feature is switched on: 3% of the track. */
-const val DEFAULT_SKIP_PERMILLE = 30
+/** Default trim per side when the feature is switched on: 15 seconds. */
+const val DEFAULT_SKIP_SECONDS = 15
 
 class AppContainer(context: Context) {
+    val localAudio by lazy { LocalLibrary(context.applicationContext) }
     private val appContext = context.applicationContext
 
     val store: AppStorage = AppStorage.open(
@@ -33,6 +34,9 @@ class AppContainer(context: Context) {
     val credentials = SecureCredentials(appContext)
 
     private val http = XmlyHttp()
+
+    /** Evicts stale HTTP sockets (e.g. after network switch or returning from background). */
+    fun resetConnections() = http.resetConnections()
 
     /** Account-bound client, or the anonymous client when [identity] is null. */
     fun client(identity: String?): XmlyClient =
@@ -420,6 +424,22 @@ class AppContainer(context: Context) {
         return positions()
     }
 
+    /**
+     * The episode the app was left on, if any.
+     *
+     * Stored under the reserved `queue` key so the state file keeps its shape.
+     */
+    fun playSession(): PlaySession? = runCatching {
+        PlaySession.fromJson(store.state().optJSONObject("queue"))
+    }.getOrNull()
+
+    /** Snapshots what is playing, or clears it when playback was stopped. */
+    fun savePlaySession(session: PlaySession?) = runCatching {
+        store.transaction { state ->
+            state.put("queue", session?.toJson() ?: org.json.JSONObject())
+        }
+    }.let { }
+
     /** Adds or refreshes the bookmark for one track. */
     fun addBookmark(track: Track, positionMs: Long): List<Bookmark> {
         val identity = activeAccount ?: return emptyList()
@@ -649,18 +669,20 @@ class AppContainer(context: Context) {
     fun skipTrimEnabled(): Boolean = store.state().optJSONObject("settings")
         ?.optJSONObject("playback")?.optBoolean("skipTrim", false) ?: false
 
-    fun introSkipPermille(): Int = store.state().optJSONObject("settings")
-        ?.optJSONObject("playback")?.optInt("introPermille", DEFAULT_SKIP_PERMILLE) ?: DEFAULT_SKIP_PERMILLE
+    fun introSkipSeconds(): Int = (store.state().optJSONObject("settings")
+        ?.optJSONObject("playback")?.optInt("introSeconds", DEFAULT_SKIP_SECONDS) ?: DEFAULT_SKIP_SECONDS)
+        .coerceIn(0, MAX_SKIP_SECONDS)
 
-    fun outroSkipPermille(): Int = store.state().optJSONObject("settings")
-        ?.optJSONObject("playback")?.optInt("outroPermille", DEFAULT_SKIP_PERMILLE) ?: DEFAULT_SKIP_PERMILLE
+    fun outroSkipSeconds(): Int = (store.state().optJSONObject("settings")
+        ?.optJSONObject("playback")?.optInt("outroSeconds", DEFAULT_SKIP_SECONDS) ?: DEFAULT_SKIP_SECONDS)
+        .coerceIn(0, MAX_SKIP_SECONDS)
 
     fun setSkipTrim(enabled: Boolean, intro: Int, outro: Int, mode: String) {
         store.transaction { state ->
             val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
             val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
-            val head = intro.coerceIn(0, MAX_SKIP_PERMILLE)
-            val tail = outro.coerceIn(0, MAX_SKIP_PERMILLE)
+            val head = intro.coerceIn(0, MAX_SKIP_SECONDS)
+            val tail = outro.coerceIn(0, MAX_SKIP_SECONDS)
             playback.put("skipTrim", enabled)
             playback.put(
                 "skipMode",
@@ -670,9 +692,20 @@ class AppContainer(context: Context) {
                     teikengstudio.xmpro.player.SmartSkip.MODE_SMART
                 },
             )
-            // Never trim past each other: at least a fifth of the track remains.
-            playback.put("introPermille", minOf(head, MAX_SKIP_PERMILLE - tail))
-            playback.put("outroPermille", minOf(tail, MAX_SKIP_PERMILLE - head))
+            playback.put("introSeconds", head)
+            playback.put("outroSeconds", tail)
+        }
+    }
+
+    /** Whether episode comments float across the player artwork as danmaku. */
+    fun danmakuEnabled(): Boolean = store.state().optJSONObject("settings")
+        ?.optJSONObject("playback")?.optBoolean("danmaku", true) ?: true
+
+    fun setDanmakuEnabled(enabled: Boolean) {
+        store.transaction { state ->
+            val settings = state.optJSONObject("settings") ?: org.json.JSONObject().also { state.put("settings", it) }
+            val playback = settings.optJSONObject("playback") ?: org.json.JSONObject().also { settings.put("playback", it) }
+            playback.put("danmaku", enabled)
         }
     }
 
@@ -704,6 +737,37 @@ class AppContainer(context: Context) {
             node.put("order", org.json.JSONArray(order))
             node.put("hidden", org.json.JSONArray(hidden.toList()))
             settings.put("homeChannels", node)
+        }
+    }
+
+    /** Home category order and hidden category ids, as stored. */
+    fun categoryPreferences(): Pair<List<Int>, Set<Int>> {
+        val node = store.state().optJSONObject("settings")?.optJSONObject("homeCategories")
+        val order = buildList {
+            val array = node?.optJSONArray("order") ?: return@buildList
+            for (index in 0 until array.length()) {
+                val id = array.optInt(index, 0)
+                if (id != 0) add(id)
+            }
+        }
+        val hidden = buildSet {
+            val array = node?.optJSONArray("hidden") ?: return@buildSet
+            for (index in 0 until array.length()) {
+                val id = array.optInt(index, 0)
+                if (id != 0) add(id)
+            }
+        }
+        return order to hidden
+    }
+
+    fun setCategoryPreferences(order: List<Int>, hidden: Set<Int>) {
+        store.transaction { state ->
+            val settings = state.optJSONObject("settings")
+                ?: org.json.JSONObject().also { state.put("settings", it) }
+            val node = org.json.JSONObject()
+            node.put("order", org.json.JSONArray(order))
+            node.put("hidden", org.json.JSONArray(hidden.toList()))
+            settings.put("homeCategories", node)
         }
     }
 

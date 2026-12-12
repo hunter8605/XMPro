@@ -167,11 +167,9 @@ fun ShellScreen(
         // inherits the theme text colour from here. Without it, any Text that
         // does not set its own colour falls back to Compose's default black.
         ThemedContent {
+        val topInset = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
         Box(
-            Modifier
-                .fillMaxSize()
-                // safeDrawing covers both the status bar and any display cutout.
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+            Modifier.fillMaxSize(),
         ) {
             AnimatedContent(
                 targetState = selected,
@@ -181,7 +179,8 @@ fun ShellScreen(
                 label = "tabTransition",
             ) { destination ->
                 when (destination) {
-                    Destination.Home -> HomeScreen(
+                    Destination.Home -> Box(Modifier.fillMaxSize().then(topInset)) {
+                        HomeScreen(
                         state = state,
                         bottomInset = contentBottom,
                         onSearch = viewModel::search,
@@ -189,9 +188,22 @@ fun ShellScreen(
                         onClearSearch = viewModel::clearSearch,
                         onRefreshHome = viewModel::loadHome,
                         onOpenAlbum = viewModel::openAlbum,
-                        onPlay = { viewModel.playInAlbum(it) },
+                        onPlay = { playerOpen = true; viewModel.playInAlbum(it) },
                         onSelectChannel = viewModel::selectChannel,
                         onSelectTab = viewModel::selectTab,
+                        onSelectCategory = viewModel::selectCategory,
+                        onSelectSubcategory = viewModel::selectSubcategory,
+                        onSelectCategorySort = viewModel::selectCategorySort,
+                        onLoadMoreCategory = viewModel::loadMoreCategoryAlbums,
+                        onMoveCategory = viewModel::moveCategory,
+                        onHideCategory = viewModel::hideCategory,
+                        onShowCategory = viewModel::showCategory,
+                        onResetCategories = viewModel::resetCategories,
+                        onSelectNovelSubcategory = viewModel::selectNovelSubcategory,
+                        onSelectNovelSort = viewModel::selectNovelSort,
+                        onLoadMoreNovel = viewModel::loadMoreNovelAlbums,
+                        onSelectRanking = viewModel::selectRanking,
+                        onLoadMoreRanking = viewModel::loadMoreRankingAlbums,
                         onMoveChannel = viewModel::moveChannel,
                         onHideChannel = viewModel::hideChannel,
                         onShowChannel = viewModel::showChannel,
@@ -199,8 +211,10 @@ fun ShellScreen(
                         barsVisible = barsVisible,
                         onBarsHidden = { barsHidden = it },
                     )
+                    }
 
-                    Destination.Listening -> ListeningScreen(
+                    Destination.Listening -> Box(Modifier.fillMaxSize().then(topInset)) {
+                        ListeningScreen(
                         state = state,
                         bottomInset = contentBottom,
                         onRefresh = viewModel::refreshListening,
@@ -209,8 +223,8 @@ fun ShellScreen(
                         // History rows always resolve through their album: the
                         // saved position may legitimately be zero, and routing
                         // those to the update feed made the tap do nothing.
-                        onPlay = { track, positionMs -> viewModel.playInAlbum(track, positionMs) },
-                        onPlayUpdate = viewModel::playUpdates,
+                        onPlay = { track, positionMs -> playerOpen = true; viewModel.playInAlbum(track, positionMs) },
+                        onPlayUpdate = { playerOpen = true; viewModel.playUpdates(it) },
                         onUnsubscribe = { viewModel.setSubscribed(it, false) },
                         onUnfavorite = { viewModel.setFavorite(it, false) },
                         onLoadMoreUpdates = viewModel::loadMoreUpdates,
@@ -222,6 +236,7 @@ fun ShellScreen(
                         barsVisible = barsVisible,
                         onBarsHidden = { barsHidden = it },
                     )
+                    }
 
                     Destination.Settings -> SettingsScreen(
                         state = state,
@@ -250,6 +265,7 @@ fun ShellScreen(
                         onEffect = viewModel::setEffect,
                         onEffectStrength = viewModel::setEffectStrength,
                         onSkipTrim = viewModel::setSkipTrim,
+                        onDanmakuEnabled = viewModel::setDanmakuEnabled,
                         onCheckUpdate = viewModel::checkUpdate,
                         onDownloadUpdate = viewModel::downloadUpdate,
                         onInstallUpdate = viewModel::installUpdate,
@@ -263,8 +279,16 @@ fun ShellScreen(
                         onPauseDownload = viewModel::pauseDownload,
                         onResumeDownload = viewModel::resumeDownload,
                         onRemoveDownload = viewModel::removeDownload,
-                        onClearDownloads = viewModel::clearAllDownloads,
-                        onPlayDownload = { viewModel.play(it) },
+                        onPauseDownloads = viewModel::pauseDownloads,
+                        onResumeDownloads = viewModel::resumeDownloads,
+                        onRemoveDownloads = viewModel::removeDownloads,
+                        onClearDownloads = viewModel::clearFinishedDownloads,
+                        onPlayDownload = {
+                            playerOpen = true
+                            if (it.isLocal) viewModel.playLocal(it) else viewModel.play(it)
+                        },
+                        onImportAudio = viewModel::importAudio,
+                        onRemoveLocal = viewModel::removeLocal,
                         onCloseSocial = viewModel::closeSocial,
                         onOpenUser = viewModel::openUser,
                         onOpenAlbum = { albumId ->
@@ -300,15 +324,17 @@ fun ShellScreen(
                     targetOffsetX = { it / 4 },
                 ) + fadeOut(tween(160)),
             ) {
-                UserScreen(
-                    state = state,
-                    bottomInset = contentBottom,
-                    onBack = viewModel::closeUser,
-                    onOpenAlbum = { albumId ->
-                        viewModel.closeUser()
-                        viewModel.openAlbum(albumId)
-                    },
-                )
+                Box(Modifier.fillMaxSize().then(topInset)) {
+                    UserScreen(
+                        state = state,
+                        bottomInset = contentBottom,
+                        onBack = viewModel::closeUser,
+                        onOpenAlbum = { albumId ->
+                            viewModel.closeUser()
+                            viewModel.openAlbum(albumId)
+                        },
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -322,17 +348,37 @@ fun ShellScreen(
                     targetOffsetX = { it / 4 },
                 ) + fadeOut(tween(160)),
             ) {
-                AlbumScreen(
-                    state = state,
-                    bottomInset = contentBottom,
-                    onBack = viewModel::closeAlbum,
-                    onPlay = viewModel::playAlbum,
-                    onResume = viewModel::playAlbumFrom,
-                    onSubscribe = viewModel::setSubscribed,
-                    onSelectRange = viewModel::setAlbumRange,
-                    onDownload = viewModel::downloadTracks,
-                )
+                Box(Modifier.fillMaxSize().then(topInset)) {
+                    AlbumScreen(
+                        state = state,
+                        bottomInset = contentBottom,
+                        onBack = viewModel::closeAlbum,
+                        onPlay = { playerOpen = true; viewModel.playAlbum(it) },
+                        onResume = { track, ms -> playerOpen = true; viewModel.playAlbumFrom(track, ms) },
+                        onSubscribe = viewModel::setSubscribed,
+                        onSelectRange = viewModel::setAlbumRange,
+                        onDownload = viewModel::downloadTracks,
+                        onOpenComments = viewModel::openAlbumComments,
+                    )
+                }
             }
+        }
+
+        if (!playerOpen && state.commentsOpen) {
+            CommentsSheet(
+                total = state.commentsTotal,
+                comments = state.comments,
+                loading = state.commentsLoading,
+                error = state.commentsError,
+                hasMore = state.commentsHasMore,
+                onLoadMore = viewModel::loadMoreComments,
+                onRetry = viewModel::retryComments,
+                onDismiss = viewModel::closeComments,
+                scope = state.commentsScope,
+                canSwitchScope = false,
+                hot = state.commentsHot,
+                onSelectHot = viewModel::setCommentsHot,
+            )
         }
 
         if (state.updatePrompt) {
@@ -398,8 +444,11 @@ fun ShellScreen(
                         viewModel.openAlbum(albumId)
                     },
                     onSkipTrim = viewModel::setSkipTrim,
+                    onToggleDanmaku = { viewModel.setDanmakuEnabled(!state.danmakuEnabled) },
                     onDownload = { quality -> state.playing?.let { viewModel.downloadTracks(listOf(it), quality) } },
                     commentsOpen = state.commentsOpen,
+                    commentsScope = state.commentsScope,
+                    commentsHot = state.commentsHot,
                     comments = state.comments,
                     commentsLoading = state.commentsLoading,
                     commentsError = state.commentsError,
@@ -409,6 +458,8 @@ fun ShellScreen(
                     onCloseComments = viewModel::closeComments,
                     onLoadMoreComments = viewModel::loadMoreComments,
                     onRetryComments = viewModel::retryComments,
+                    onSelectCommentsScope = viewModel::setCommentsScope,
+                    onSelectCommentsHot = viewModel::setCommentsHot,
                 )
             }
         }
@@ -427,7 +478,7 @@ fun ShellScreen(
             if (playerVisible) PlayerBar(
                 state = state,
                 positionMs = viewModel.positionMs,
-                onToggle = viewModel::togglePlayback,
+                onToggle = { if (!state.isPlaying) playerOpen = true; viewModel.togglePlayback() },
                 onStop = viewModel::stopPlayback,
                 onOpenPlayer = { if (state.playingTitle != null) playerOpen = true },
             )

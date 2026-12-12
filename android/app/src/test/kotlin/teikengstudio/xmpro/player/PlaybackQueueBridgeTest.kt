@@ -1,5 +1,12 @@
 package teikengstudio.xmpro.player
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import teikengstudio.xmpro.model.Track
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -44,8 +51,60 @@ class PlaybackQueueBridgeTest {
 
     @Test
     fun `published snapshots are readable by the service`() {
-        PlaybackQueueBridge.publish(PlaybackQueueBridge.Snapshot(index = 3, size = 9))
-        assertEquals(3, PlaybackQueueBridge.queue.value.index)
-        assertEquals(9, PlaybackQueueBridge.queue.value.size)
+        val tracks = listOf(
+            Track(rawId = "1", title = "Ep 1"),
+            Track(rawId = "2", title = "Ep 2"),
+        )
+        PlaybackQueueBridge.publish(
+            PlaybackQueueBridge.Snapshot(
+                index = 0,
+                size = tracks.size,
+                tracks = tracks,
+                playingId = tracks[0].id,
+            ),
+        )
+        assertEquals(0, PlaybackQueueBridge.queue.value.index)
+        assertEquals(2, PlaybackQueueBridge.queue.value.size)
+        assertEquals(tracks, PlaybackQueueBridge.queue.value.tracks)
+        assertEquals(tracks[0].id, PlaybackQueueBridge.queue.value.playingId)
+    }
+
+    @Test
+    fun `collector presence reflects active subscribers`() = runBlocking {
+        withTimeout(5_000) {
+            assertFalse(PlaybackQueueBridge.hasCommandCollector())
+            assertFalse(PlaybackQueueBridge.hasEndedCollector())
+
+            val cmdJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                PlaybackQueueBridge.commands.collect { }
+            }
+            val endJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                PlaybackQueueBridge.ended.collect { }
+            }
+            assertTrue(PlaybackQueueBridge.hasCommandCollector())
+            assertTrue(PlaybackQueueBridge.hasEndedCollector())
+
+            cmdJob.cancel()
+            endJob.cancel()
+            cmdJob.join()
+            endJob.join()
+            assertFalse(PlaybackQueueBridge.hasCommandCollector())
+            assertFalse(PlaybackQueueBridge.hasEndedCollector())
+        }
+    }
+
+    @Test
+    fun `transitionFinished signal is delivered to subscribers`() = runBlocking {
+        withTimeout(5_000) {
+            var signaled = 0
+            val job = launch(start = CoroutineStart.UNDISPATCHED) {
+                PlaybackQueueBridge.transitionFinished.first()
+                signaled++
+            }
+            PlaybackQueueBridge.notifyTransitionFinished()
+            yield()
+            job.join()
+            assertEquals(1, signaled)
+        }
     }
 }

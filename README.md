@@ -1,132 +1,181 @@
 <div align="center">
-  <img width="140" height="140" src="assets/branding/xmpro.png" alt="XMPro">
+  <br/>
+  <img width="116" height="116" src="assets/branding/xmpro.png" alt="XMPro Logo">
   <h1>XMPro</h1>
-  <p>喜马拉雅第三方 Android 收听客户端 · Kotlin + Jetpack Compose</p>
+  <p><strong>纯净、现代的喜马拉雅第三方 Android 客户端</strong></p>
+  <p>基于 Kotlin · Jetpack Compose · Material 3 · AndroidX Media3 原生构建</p>
 
-  [![Android CI](https://github.com/angusdevgo/XMPro/actions/workflows/android.yml/badge.svg)](https://github.com/angusdevgo/XMPro/actions/workflows/android.yml)
-  [![GitHub release](https://img.shields.io/github/release/angusdevgo/XMPro)](https://github.com/angusdevgo/XMPro/releases/latest)
-  [![GitHub downloads](https://img.shields.io/github/downloads/angusdevgo/XMPro/total)](https://github.com/angusdevgo/XMPro/releases)
-  [![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
+  <p>
+    <a href="https://github.com/hunter8605/XMPro/releases/latest">
+      <img src="https://img.shields.io/github/v/release/hunter8605/XMPro?style=for-the-badge&color=1A4D38&labelColor=0F2B1F&label=Release" alt="Latest Release">
+    </a>
+    <a href="https://github.com/hunter8605/XMPro/releases">
+      <img src="https://img.shields.io/github/downloads/hunter8605/XMPro/total?style=for-the-badge&color=2E6F56&labelColor=0F2B1F&label=Downloads" alt="Total Downloads">
+    </a>
+    <a href="https://github.com/hunter8605/XMPro/actions/workflows/android.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/hunter8605/XMPro/android.yml?style=for-the-badge&labelColor=0F2B1F&label=CI" alt="Android CI">
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-3B7A5E?style=for-the-badge&labelColor=0F2B1F" alt="License">
+    </a>
+  </p>
+
+  <p>
+    <img src="https://img.shields.io/badge/Android-7.0%2B-1A4D38?style=flat-square&logo=android&logoColor=white" alt="Android 7.0+">
+    <img src="https://img.shields.io/badge/ABI-arm64--v8a-2E6F56?style=flat-square" alt="arm64-v8a">
+    <img src="https://img.shields.io/badge/Kotlin-2.0.20-4B836B?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0.20">
+    <img src="https://img.shields.io/badge/Jetpack_Compose-Material_3-5D937B?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
+  </p>
+
+  <p>
+    <a href="#核心特性">核心特性</a> &nbsp;·&nbsp;
+    <a href="#下载与安装">下载与安装</a> &nbsp;·&nbsp;
+    <a href="#本地构建">本地构建</a> &nbsp;·&nbsp;
+    <a href="#许可与致谢">许可与致谢</a>
+  </p>
+  <br/>
 </div>
+
+---
+
+## 核心特性
+
+<table width="100%">
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🧭 发现与浏览</h3>
+      <ul>
+        <li><b>居中气泡频道栏</b>：首页支持自定义频道增减与拖拽排序</li>
+        <li><b>分类发现</b>：推荐与小说频道内置全部分类、子分类筛选及热门/最新排序</li>
+        <li><b>官方榜单</b>：独立「榜单」频道，支持全品类 Top 100 排位徽章与无限滚动</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎧 沉浸播放</h3>
+      <ul>
+        <li><b>后台与系统联动</b>：Media3 托管播放，锁屏与流体云完整支持上/下一集控制</li>
+        <li><b>20 档实时 DSP 音效</b>：内置软件音效引擎，支持预设切换与强度实时调节</li>
+        <li><b>智能跳过片头片尾</b>：接入官方推荐定位，手动模式支持 0–180 秒精确调节</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>💬 互动与选集</h3>
+      <ul>
+        <li><b>封面弹幕与全书书评</b>：播放页支持单集弹幕，评论面板可切换「本集 / 全书」与「热门 / 最新」</li>
+        <li><b>百集分段选集</b>：长篇专辑按每 100 集分段展示，待播队列同步支持区间筛选</li>
+        <li><b>灵活播控</b>：支持 0.5×–3.0× 倍速记忆、定时关闭与多档音质切换</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>📥 离线与书单</h3>
+      <ul>
+        <li><b>按专辑分组下载</b>：已下载内容自动归类，支持下载队列批量暂停、继续与清理</li>
+        <li><b>四维独立书单</b>：听更新、订阅、历史、收藏独立维护（订阅不自动关注主播）</li>
+        <li><b>书签与云同步</b>：支持任意位置添加书签，本地与云端播放进度自动取新续播</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>👤 账号与听时</h3>
+      <ul>
+        <li><b>多账号无缝切换</b>：支持多账号免重登一键切换，点击头像即可管理</li>
+        <li><b>跨设备迁移</b>：支持 Cookie 导出导入，以及配置与书单备份恢复</li>
+        <li><b>设备听时管理</b>：展示当前设备听时余额，支持福利任务与低余额自动领取</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>✨ 质感与更新</h3>
+      <ul>
+        <li><b>磨砂玻璃视觉</b>：苹果风半透明磨砂卡片配合沉浸式状态栏设计</li>
+        <li><b>丰富主题</b>：支持 Android 12+ 动态取色、7 套内置主题、深色与 OLED 纯黑</li>
+        <li><b>应用内安全更新</b>：自动检查新版并比对 <code>SHA256SUMS</code> 后调起安装</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 下载与安装
+
+1. 前往 [**GitHub Releases**](https://github.com/hunter8605/XMPro/releases/latest) 下载最新版安装包：
+   - `XMPro-<版本>-android-arm64-v8a.apk`
+   - `SHA256SUMS`（校验文件）
+2. 在 Android 设备上直接安装即可。
+
+> [!NOTE]
+> - **设备要求**：Android 7.0（API 24）及以上，仅支持 `arm64-v8a` 架构。
+> - **无损覆盖升级**：`debug` 与 `release` 使用同一 `applicationId` 与签名，可直接覆盖升级并完整保留本地数据与登录状态。
+
+---
+
+## 本地构建
+
+<details>
+<summary><strong>点击展开开发环境、签名配置与源码结构说明</strong></summary>
 
 <br/>
 
-## 项目说明
+### 构建环境
 
-XMPro 是基于喜马拉雅极速版内容接口的第三方 Android 客户端，使用 Kotlin 与 Jetpack Compose 实现，界面遵循 Material 3 设计规范。
-
-项目仅面向 Android 平台，仅构建 `arm64-v8a` 单一 ABI。
-
-## 功能
-
-**播放**
-
-| 能力 | 说明 |
+| 项目 | 要求 |
 | :--- | :--- |
-| 选集区间 | 长篇专辑按每 100 集分段，定位到任意区段；播放队列限定在该段内，切集不会越界 |
-| 待播队列 | 播放页可展开队列并切换曲目，队列同样支持分段筛选 |
-| 后台播放 | 由 Media3 `MediaSessionService` 承载，通知栏与锁屏显示标题、作者、封面与进度，支持上一集下一集 |
-| 跳过头尾 | 智能模式基于音频静音检测跳过首尾空白；手动模式按全集比例设置裁剪点，适配不同时长节目 |
-| 倍速与定时 | 播放倍速 0.5×–3.0× 可调，选择会记住；定时关闭到点暂停 |
-| 音质 | 默认自动选择最高可用档位，也可手动锁定 |
-| 评论 | 播放页可查看当前声音的评论，滚到底自动加载下一页 |
+| **JDK** | JDK 17（需配置 `JAVA_HOME`） |
+| **Android SDK** | `compileSdk 35` / Build-Tools 35 |
+| **Gradle** | 使用仓库自带 `android/gradlew`（Gradle 8.9 / AGP 8.7.3） |
 
-**内容**
+### 签名配置
 
-| 能力 | 说明 |
-| :--- | :--- |
-| 书单分类 | 听更新、订阅、历史、收藏四类列表独立维护 |
-| 书签 | 在任意播放位置记录，可从记录处继续播放 |
-| 主播主页 | 由关注或粉丝列表进入，展示该主播的专辑列表 |
-| 进度同步 | 播放进度定期写入云端历史，本地与云端取较新者作为续播位置 |
+构建 APK 时需提供签名信息（四项缺一不可，可通过环境变量或已被忽略入库的 `android/keystore.properties` 配置）：
 
-**听时**
-
-| 能力 | 说明 |
-| :--- | :--- |
-| 余额查询 | 显示当前设备可用听时；该额度按设备计算，不随账号变化 |
-| 福利任务 | 展示各档位时长与最近到账时间，可查看接口返回的完整字段 |
-| 自动领取 | 余额低于阈值时自动补充；失败时展示服务端返回的原因 |
-
-**账号与外观**
-
-| 能力 | 说明 |
-| :--- | :--- |
-| 多账号 | 账号卡或列表点击即切换，无需重新登录；非当前账号仅提供切换入口 |
-| 凭据迁移 | 导出已登录账号的 Cookie，可在其他设备导入登录 |
-| 频道管理 | 首页频道支持排序、隐藏与恢复默认 |
-| 外观 | Android 12+ 动态取色，内置 7 套预设主题；支持深色与 OLED 纯黑 |
-| 备份恢复 | 导出配置与书单，导入即恢复，可选择是否包含登录信息 |
-
-## 相对 XMPlus 的取舍
-
-XMPlus 为 Flutter 跨平台实现，覆盖 Windows 与 Android。本项目只面向 Android，实现语言与部分功能范围随之调整。
-
-| 类别 | 内容 |
-| :--- | :--- |
-| 新增 | 选集区间按 100 集分段并以网格呈现；待播队列支持同一套区间；应用内更新带 SHA-256 校验；账号免重登切换；Cookie 导出用于跨设备登录；福利任务与听时接口诊断面板 |
-| 优化 | 跳过头尾增加静音检测的智能模式，手动模式改按比例设置；播放请求加入序号校验，丢弃过期响应；历史与搜索结果播放改为加载所属专辑队列；时间戳统一按服务端时间校正；领取与请求失败直接展示服务端原因 |
-| 修复 | 深色模式切换即时生效；片头跳过在起播时生效；已登录状态下可新增手机号账号；听时较高时切专辑被拒（ret=4）；操作按钮不再被压缩换行 |
-| 去除 | 下载与离线收听；FFmpeg / FFprobe 原生媒体工具链与转码；Windows 桌面端；多 ABI 构建，仅保留 `arm64-v8a` |
-
-## 技术栈
-
-| 项目 | 版本 / 说明 |
-| :--- | :--- |
-| 语言 | Kotlin 2.0.20 |
-| UI | Jetpack Compose，Material 3 |
-| 播放 | AndroidX Media3（ExoPlayer + MediaSessionService） |
-| 构建 | Gradle 8.9、AGP 8.7.3 |
-| SDK | `compileSdk` 35、`minSdk` 24（Android 7.0） |
-| ABI | `arm64-v8a` |
-
-源码组织：
-
-```
-api/       接口封装、签名与协议解析
-data/      持久化、多账号与听时账本
-model/     数据模型
-player/    播放控制与音频处理
-ui/        Compose 界面与视图模型
-updater/   版本检查、下载与校验
+```properties
+ANDROID_KEYSTORE_PATH=/path/to/release.jks
+ANDROID_KEYSTORE_PASSWORD=...
+ANDROID_KEY_ALIAS=...
+ANDROID_KEY_PASSWORD=...
 ```
 
-## 安装
-
-从 [Releases](https://github.com/angusdevgo/XMPro/releases) 下载：
-
-```
-XMPro-<版本>-android-arm64-v8a.apk
-SHA256SUMS
-```
-
-设备需为 `arm64-v8a` 架构、Android 7.0 及以上。应用内检查更新会下载安装包并与 `SHA256SUMS` 比对，校验通过后交由系统安装器处理。
-
-## 构建
+### 常用命令
 
 ```sh
-./android/gradlew -p android :app:assembleDebug
+# 运行单元测试（无需签名）
 ./android/gradlew -p android :app:testDebugUnitTest
-```
 
-发布构建需提供签名参数，签名材料不入库：
-
-```sh
-export ANDROID_KEYSTORE_PATH=/path/to/release.jks
-export ANDROID_KEYSTORE_PASSWORD=...
-export ANDROID_KEY_ALIAS=...
-export ANDROID_KEY_PASSWORD=...
+# 构建 Debug / Release APK
+./android/gradlew -p android :app:assembleDebug
 ./android/gradlew -p android :app:assembleRelease
 ```
 
-推送 `v*` 标签会触发 CI：使用仓库 secrets 签名，校验签名、包名与版本号，随后将安装包与校验文件上传至 Releases。
+产物输出路径：
+- `android/app/build/outputs/apk/debug/app-debug.apk`
+- `android/app/build/outputs/apk/release/app-release.apk`
 
-## 许可
+### 源码结构
 
-[AGPL-3.0-or-later](LICENSE)
+```text
+android/app/src/main/kotlin/teikengstudio/xmpro/
+├── api/       # 接口封装、签名与数据解析
+├── data/      # 本地持久化、多账号与听时账本
+├── download/  # 离线下载调度与任务管理
+├── model/     # 领域数据模型
+├── player/    # 播放控制与 DSP 音效处理
+├── ui/        # Jetpack Compose 页面与 ViewModel
+└── updater/   # 应用内更新检查、下载与校验
+```
 
-- [teikengstudio/XMPlus](https://github.com/teikengstudio/XMPlus)：功能与实现参考。
-- [sld272/Ximalaya-Downloader-Next](https://github.com/sld272/Ximalaya-Downloader-Next)：登录与签名算法参考。
-- 感谢 [LINUX DO](https://linux.do/) 社区提供的技术交流环境。
+</details>
 
-本项目与喜马拉雅官方无关，仅供个人学习与自用，请使用自有账号并遵守服务条款。
+---
+
+## 许可与致谢
+
+本项目基于 [AGPL-3.0-or-later](LICENSE) 协议开源。
+
+- [sld272/Ximalaya-Downloader-Next](https://github.com/sld272/Ximalaya-Downloader-Next) — 登录与签名算法参考
+- 感谢 [LINUX DO](https://linux.do/) 社区提供的技术交流环境
+
+> [!IMPORTANT]
+> **免责声明**：本项目与喜马拉雅官方无任何关联，仅供个人学习与研究使用，请使用自有账号并遵守相关服务条款。
